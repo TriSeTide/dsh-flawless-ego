@@ -1,0 +1,10 @@
+# Single-package project: this plugin consumes the published @deepseek-ai/dsh-*
+# packages from npm rather than the vendored harness source.
+packages:
+  - .
+
+nodeLinker: hoisted
+autoInstallPeers: true
+
+# Nothing here ships a native or install-script payload.
+onlyBuiltDependencies: []

@@ -1,0 +1,10 @@
+{
+  // Client-side compiler shape: browser library API and React JSX. Extends the
+  // local base; no dsh source paths, no harness-owned ambient type roots.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "lib": ["ES2024", "DOM", "DOM.Iterable", "ESNext.Disposable"],
+    "types": ["node"]
+  }
+}
