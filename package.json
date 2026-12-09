@@ -28,7 +28,8 @@
     "src/**/*.css",
     "lib",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.en.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
