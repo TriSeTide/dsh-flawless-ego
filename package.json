@@ -2,7 +2,6 @@
   "name": "@elysium/flawless-ego",
   "description": "Elysium/Flawless-Ego (无瑕之人): register, list, and delete Agent presets that reference prompt files on disk",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "main": "./lib/host/index.js",
   "types": "./lib/host/index.d.ts",
@@ -121,5 +120,13 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
-  }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TriSeTide/dsh-flawless-ego.git"
+  },
+  "homepage": "https://github.com/TriSeTide/dsh-flawless-ego#readme"
 }

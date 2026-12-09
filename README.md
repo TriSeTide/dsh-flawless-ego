@@ -6,7 +6,7 @@ Flawless-Ego manages the Agent preset roster: it creates, lists, and deletes
 presets that reference prompt files on disk, and it selects the tool group each
 preset composes.
 
-Its contract lives in [`docs/flawless-ego.zh.md`](../docs/flawless-ego.zh.md). A managed preset is the prompt files it
+Its contract lives in [`docs/flawless-ego.zh.md`](https://github.com/TriSeTide/Elysium-Harness/blob/master/docs/plugins/flawless-ego.zh.md). A managed preset is the prompt files it
 names, the normal time context, the tool group the operator configured, and the
 fixed compaction group. The manager never creates or switches a session.
 
