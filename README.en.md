@@ -1,16 +1,70 @@
-# @elysium/flawless-ego (Elysium/Flawless-Ego)
+# @elysium/flawless-ego (Flawless-Ego)
 
-A DSH plugin that manages the Agent preset roster: register, list, and delete presets that reference prompt files on disk, and choose the tool group each preset composes.
+A standalone DSH plugin that manages Agent presets. It registers "prompt files + identity + tool group + fixed compaction group" as selectable presets, and adds a Web management panel plus two model tools to create, inspect, and delete them. You can configure everything in the GUI, or let a model manage presets at runtime with `preset_list` / `preset_create` — no hand-written YAML and no custom scripts.
 
-> **Suite note**: This plugin is part of the [Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness) (ElyH) suite. It works best in the parent repository [TriSeTide/Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness) together with the full set of ElyH plugins.
+## Use cases
 
-## Overview
+- **Reuse one prompt set**: compose prompt files such as `SOUL.md`, `USER.md`, and `MEMORY.md` from disk into multiple presets, each with its own file list and order.
+- **Give non-engineers an entry point**: metadata, prompt root, file selection, and tool switches are all handled in the Web panel and validated before saving.
+- **Switch tool groups by task**: one-click common combinations (search only, search + files, full toolset) or save a custom switch set as a named tool face.
+- **Keep prompt files as the single source of truth**: edit files on disk; the next assembly picks them up and the running session is told which files changed.
+- **Hand preset management to the model**: `preset_list` inspects the roster, `preset_create` creates a preset inside an automated flow.
 
-- **A preset is a composition**: prompt files, identity, normal time context, a tool group, and a fixed compaction group; this plugin registers that composition with the Agent preset registry.
-- **Disk-backed prompts**: a preset references `*.md` files under one absolute prompt root. Edits take effect on the next assembly and are announced to the running session.
-- **Visual editing**: a Web sidebar entry opens a preset list and a create page with tool checkboxes and tool-face selection; no hand-written YAML.
-- **Model tools**: mounting registers `preset_list` and `preset_create` as ordinary global tools; unmounting removes them. No global switch, no private enabled state.
-- **Clear boundaries**: it never creates or switches a session, never edits prompt bodies, and deleting a preset never deletes prompt files or custom tool faces.
+Suitable for DSH users maintaining several Agent presets, deployers who need a visual configuration entry point for a team, and developers wiring preset creation into scripts or agent flows.
+
+## Advantages
+
+- **Errors are rejected before saving**: ids must match `[a-z0-9-]+`; the prompt root must be an absolute existing directory; files must be regular files inside that root after symlink resolution, with at least one non-blank. Violations return a stable error code and leave no partial record.
+- **Tool availability is prechecked**: the plugin registers a one-shot probe per catalog tool and reads the registry diagnostic. Unavailable tools are disabled in the UI with their reason, and `preset_create` refuses early with `TOOL_UNAVAILABLE` instead of failing later at runtime.
+- **Deletion is protected**: a preset recorded by any session (including offline stored and archived sessions) is refused with `PRESET_IN_USE` and the session ids, so a session never becomes unresumable.
+- **Atomic, versioned persistence**: `presets.json` is written through a temporary file plus one rename, and the document carries a version. A version 1 document is read directly and upgraded on the next write, so no record is lost.
+- **Changes are observable**: prompt files are compared per file with SHA-256; a change injects one structured notice and replaces the previous one in place, so notices never accumulate.
+- **Single-package delivery**: the Host service, Web panel, and model tools ship in one package; without the `tools` service only the model tools are absent — the panel and Host service still work.
+
+## Features
+
+### Preset management
+
+- Lists the merged roster: `managed`, `inUse` (with session titles), tool count, and activation diagnostic.
+- Create: validate → register → persist; a failed registration rolls back and writes no document.
+- Delete: only presets owned by this plugin and recorded by no session; `force` only clears a document entry whose registration is gone.
+- Metadata: `id`, `name`, `description`, `identity`, `order`.
+- Fixed composition: optional `agent-instructions`, `prompt-files`, `time-context`, the recorded tool group, and a `compaction` group.
+
+### Tool group and tool faces
+
+- A closed 14-entry catalog: `tool-web`, `tool-fs`, `tool-fs-search`, `tool-bash` (POSIX only), `tool-pwsh` (Windows only), `tool-todo`, `tool-ask-user`, `tool-skill`, `tool-jobs`, `tool-goal`, `tool-subagent`, `tool-agent-team`, `tool-present`, `tool-office`.
+- Catalog entries carry fixed configuration and platform gates, so a saved tool id always means the module and configuration the page showed.
+- Built-in faces: default `tool-web`, plus `none`, `search`, `search-files`, and `full`; existing faces are derived from registered presets.
+- Custom faces: saved as `custom-<hex>` and deletable; built-in faces are read-only.
+- Choosing a face rewrites every switch; adjusting a single switch clears the face reference and saves the operator's own set.
+
+### Prompt files
+
+- The `@elysium/flawless-ego/prompt-files` child registers one `complete: true`, `interpolate: false` system-prompt section per Agent inside the preset scope; file order is render order.
+- A configured file that becomes unreadable is named in the prompt instead of being dropped silently.
+- On `agent/pre-step` it compares per-file SHA-256 hashes and injects a `source.kind = 'elysia-prompt-change'`, `form: 'snapshot'` notice containing a `{ action: 'add' | 'modify' | 'remove', path }` array; `surfaceOp: 'replace'` replaces the previous notice in place.
+- A session's first observation is its baseline, so edits made before it started are not reported.
+
+### Model tools
+
+| Tool | Behavior |
+|---|---|
+| `preset_list` | Read-only: returns the roster, catalog tools with availability, and all tool faces; with `promptRoot` it also lists non-blank `*.md` files in that directory with sizes. |
+| `preset_create` | Validates the draft → resolves root and files → obtains the call's permission → delegates to `ctx.presetManager.create()`; returns the preset id, name, files, tools, order, and face provenance. |
+
+`preset_create` requires `id`, `name`, `identity`, and `promptRoot`; `promptFiles`, `tools`, `description`, `toolFace`, `agentInstructions`, and `order` are optional. Omitting `tools` means the default face (`tool-web`); an empty array means no tools; supplying both `toolFace` and `tools` requires the same tool set, with the face order winning.
+
+### Web panel
+
+- A left-sidebar entry `sidebar.panellist` (id `presets`, order 30) opens the `presets` main panel.
+- The list page shows the merged roster with `managed` / `in use` / diagnostic badges and the tool count; delete is disabled for built-in and in-use presets.
+- The create page holds metadata, prompt-root selection, ordered file selection, tool switches, and tool-face selection; "New preset" opens it with a visible Back action, and the list is re-read when shown again.
+- Custom faces can be named and saved; only a selected custom face shows a delete action.
+
+### Host service
+
+`ctx.presetManager` (namespace `presetManager`) exposes `list`, `listToolFaces`, `createToolFace`, `deleteToolFace`, `create`, `delete`, and `listPromptCandidates`. Refusals cross the wire as `presetManager/<CODE>`, for example `PRESET_ID_INVALID`, `PRESET_ID_EXISTS`, `PRESET_IN_USE`, `PROMPT_ROOT_MISSING`, `PROMPT_FILE_INVALID`, `PROMPT_FILES_EMPTY`, `TOOL_UNAVAILABLE`, `TOOL_FACE_NOT_FOUND`, `STATE_INVALID`, `STATE_WRITE_FAILED`.
 
 ## Requirements
 
@@ -68,35 +122,6 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 
 ## Usage
 
-### UI entry
-
-A left-sidebar entry `sidebar.panellist` (id `presets`, order 30) opens the `presets` main panel.
-
-- **List page**: the merged roster with `managed` / `in use` / diagnostic badges and the tool count; delete is disabled for built-in and in-use presets.
-- **Create page**: reached from "New preset", with a visible Back action; the list is re-read when shown again.
-
-### Create page
-
-- Metadata: `id`, `name`, `description`, `identity`, `order`.
-- Prompt root: chosen with the Host directory picker; `listPromptCandidates` lists the direct `*.md` files with sizes; selection order is render order.
-- Tools: one checkbox per catalog tool, disabled with its diagnostic when the probe could not activate it; a tool-face selector rewrites every checkbox at once.
-- Tool faces: default / common / existing / custom; a custom face can be named and saved, and only a selected custom face shows a delete action.
-
-### Model tools
-
-| Tool | Behavior |
-|---|---|
-| `preset_list` | Read-only: returns the merged roster, catalog tools with availability, and all tool faces; with `promptRoot` it also lists non-blank `*.md` files in that directory with sizes. |
-| `preset_create` | Validates the draft → resolves root and files → obtains the call's permission → delegates to `ctx.presetManager.create()`; returns the preset id, name, files, tools, order, and face provenance. |
-
-`preset_create` requires `id`, `name`, `identity`, `promptRoot`; `promptFiles`, `tools`, `description`, `toolFace`, `agentInstructions`, and `order` are optional. Omitting `tools` means the default face (`tool-web`); an empty array means no tools; supplying both `toolFace` and `tools` requires the same tool set, with the face order winning.
-
-When the optional orchestrator `relentlessSword` is present, tools show Chinese display names (`preset_create` → 创建预设, `preset_list` → 列出预设); without it they run under their ids.
-
-### Events
-
-Inside a preset scope the `prompt-files` child registers one `complete: true`, `interpolate: false` system-prompt section per Agent. On `agent/pre-step` it compares per-file SHA-256 hashes and injects one notice (`source.kind = 'elysia-prompt-change'`, `form: 'snapshot'`, a `{ action, path }` array), replacing the previous notice in place.
-
 ### Typical flow
 
 1. Open the "presets" sidebar panel and check the roster and tool availability.
@@ -111,7 +136,7 @@ Inside a preset scope the `prompt-files` child registers one `complete: true`, `
 ### State
 
 - The manager document is `<stateDir>/presets.json`, version `2`, written atomically through a temporary file plus one rename.
-- It holds `presets` (records) and `toolFaces` (custom faces). A version 1 document is read directly and upgraded to version 2 on the next write.
+- It holds `presets` (records) and `toolFaces` (custom faces). A version 1 document is read directly and upgraded on the next write.
 - `stateDir` defaults to `dshHomePath('flawless-ego')` under the current harness home.
 
 ### Credentials
@@ -126,10 +151,6 @@ Inside a preset scope the `prompt-files` child registers one `complete: true`, `
 - Delete policy: a preset recorded by any session (including offline stored and archived sessions) is refused with `PRESET_IN_USE`; `force` only clears an entry whose registration is gone and never overrides the in-use check.
 - Deleting a preset never deletes prompt files or custom tool faces; `prompt-files` only reads prompt files.
 
-### Service and errors
-
-The Host service `ctx.presetManager` (namespace `presetManager`) exposes `list`, `listToolFaces`, `createToolFace`, `deleteToolFace`, `create`, `delete`, `listPromptCandidates`. Refusals cross the wire as `presetManager/<CODE>`, e.g. `PRESET_ID_INVALID`, `PRESET_ID_EXISTS`, `PRESET_IN_USE`, `PROMPT_ROOT_MISSING`, `PROMPT_FILE_INVALID`, `PROMPT_FILES_EMPTY`, `TOOL_UNAVAILABLE`, `TOOL_FACE_NOT_FOUND`, `STATE_INVALID`, `STATE_WRITE_FAILED`.
-
 ## Develop
 
 ```sh
@@ -141,7 +162,7 @@ pnpm run build        # emits lib/host/
 pnpm run bundle       # emits lib/client.js for the Web shell
 ```
 
-The package is standalone: it resolves the exact `0.2.2-rc.5` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without a harness checkout.
+The package is standalone: it resolves the exact `0.2.2-rc.5` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without an extra checkout.
 
 ---
 

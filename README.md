@@ -1,16 +1,70 @@
-# @elysium/flawless-ego（无瑕之人 · Elysium/Flawless-Ego）
+# @elysium/flawless-ego（无瑕之人）
 
-管理 Agent 预设清单的 DSH 插件：注册、列出、删除引用磁盘提示词文件的预设，并为每个预设配置它组合的工具组。
+一个独立的 DSH 插件，用来管理 Agent 预设：它把「提示词文件 + 身份 + 工具组 + 固定压缩组」注册成可选预设，并提供 Web 管理面板与两个模型工具，用来创建、盘点、删除预设。你可以在图形界面里完成全部配置，也可以让模型在运行时用 `preset_list` / `preset_create` 自助管理，不必手写 YAML 或维护脚本。
 
-> **套件说明**：本插件是 [Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness)（ElyH）套件的一部分；在父仓库 [TriSeTide/Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness) 中配合整套 ElyH 插件使用效果最佳。
+## 用途
 
-## 简介
+- **复用同一套提示词**：把磁盘上的 `SOUL.md`、`USER.md`、`MEMORY.md` 等文件组合成多个预设，每个预设选择自己的文件及顺序。
+- **给非工程使用者一个入口**：预设的元数据、提示词根目录、文件选择、工具开关都在 Web 面板完成，保存前由插件校验。
+- **按任务切换工具组**：纯搜索、搜索加文件、全量工具等常用组合一键切换；也可以把一组自定义开关保存成命名的「工具面」。
+- **让提示词文件成为唯一事实源**：直接编辑磁盘文件即可，下一次装配自动生效，并在 `agent/pre-step` 通知当前会话哪些文件变了。
+- **把预设管理交给模型**：`preset_list` 盘点现状，`preset_create` 在自动化流程里直接创建预设。
 
-- **预设即组合**：一个受管预设由提示词文件、身份注入、常用时间上下文、工具组和固定压缩组组成；本插件负责把这份组合注册到 Agent 预设注册表。
-- **面向磁盘**：预设引用一个绝对提示词根目录下的 `*.md` 文件；文件内容变化会在下一次装配时生效，并通知当前会话。
-- **可视化编辑**：Web 侧边栏提供预设列表与新建页面，可勾选工具、选择/保存工具面（tool face），无需手写 YAML。
-- **模型侧工具**：挂载即注册 `preset_list` 与 `preset_create` 两个普通全局工具，卸载即移除，没有全局开关或私有启用状态。
-- **边界清晰**：本插件不创建、不切换会话，不编辑提示词正文，也不做模型/cwd 选择；删除预设不会删除提示词文件或自定义工具面。
+适合需要维护多个 Agent 预设的 DSH 用户、需要给团队一个可视化配置入口的部署者，以及希望把预设创建纳入脚本或代理流程的开发者。
+
+## 优势
+
+- **保存前就拒绝错误**：id 必须匹配 `[a-z0-9-]+`；提示词根必须是绝对且存在的目录；文件必须是根目录内（符号链接解析后）的普通文件，且至少一个非空。不满足时返回稳定错误码，不会留下半成品。
+- **工具可用性可预检**：插件为每个目录工具注册一次性探针并读取注册表诊断；不可用的工具在 UI 中禁用并显示原因，`preset_create` 也会以 `TOOL_UNAVAILABLE` 提前拒绝，而不是等到运行时才暴露依赖缺失。
+- **删除有保护**：任何会话（含离线存储与已归档会话）记录过的预设都会以 `PRESET_IN_USE` 拒绝删除并返回会话 id，避免让会话无法恢复。
+- **持久化原子且版本化**：`presets.json` 通过「临时文件 + 一次 rename」写入，文档带版本号；版本 1 文档可直接读取，并在下次写入时升级，不丢记录。
+- **变更可观察**：提示词文件逐文件比对 SHA-256，变化时注入一条结构化通知并原位替换上一条，不会累积刷屏。
+- **单包交付**：Host 服务、Web 面板与模型工具同属一个包；没有 `tools` 服务时只是不提供模型工具，面板与 Host 服务仍可用。
+
+## 功能
+
+### 预设管理
+
+- 列出合并后的清单：受管（`managed`）、使用中（`inUse`，含会话标题）、工具数量与诊断状态。
+- 创建：校验 → 注册 → 持久化；注册失败会回滚，不写文档。
+- 删除：只允许删除本插件拥有、且没有任何会话记录的预设；`force` 仅用于清理「注册已丢失」的文档项。
+- 元数据：`id`、`name`、`description`、`identity`、`order`。
+- 组合固定为：可选 `agent-instructions`、`prompt-files`、`time-context`、工具组（按记录的工具列表）与 `compaction` 组。
+
+### 工具组与工具面
+
+- 封闭目录共 14 项：`tool-web`、`tool-fs`、`tool-fs-search`、`tool-bash`（仅 POSIX）、`tool-pwsh`（仅 Windows）、`tool-todo`、`tool-ask-user`、`tool-skill`、`tool-jobs`、`tool-goal`、`tool-subagent`、`tool-agent-team`、`tool-present`、`tool-office`。
+- 目录项携带固定配置与平台门控，因此保存的工具 id 与页面展示的模块和配置始终一致。
+- 内置工具面：默认 `tool-web`，以及 `none`、`search`、`search-files`、`full`；此外可按已注册预设生成 existing 面。
+- 自定义面：可命名保存为 `custom-<hex>`，可选择删除；内置面只读。
+- 选择任意工具面会重写全部开关；单独调整开关会清除面引用，保存为操作者自己的集合。
+
+### 提示词文件
+
+- 本包的 `prompt-files` 子入口（`@elysium/flawless-ego/prompt-files`）在预设作用域内为每个 Agent 注册一段 `complete: true`、`interpolate: false` 的系统提示段，文件顺序即渲染顺序。
+- 配置的文件不可读时会在提示中显式标出，不会静默丢弃。
+- `agent/pre-step` 逐文件比对 SHA-256，注入 `source.kind = 'elysia-prompt-change'`、`form: 'snapshot'` 的通知，内容为 `{ action: 'add' | 'modify' | 'remove', path }` 数组；`surfaceOp: 'replace'` 原位替换上一条。
+- 会话首次观测作为基线，因此不会告知会话启动前的历史修改。
+
+### 模型工具
+
+| 工具 | 行为 |
+|---|---|
+| `preset_list` | 只读：返回清单、目录工具及其可用性、全部工具面；传入 `promptRoot` 时额外列出该目录内非空 `*.md` 文件及大小。 |
+| `preset_create` | 校验草稿 → 解析提示词根与文件 → 取得本次调用权限 → 委托 `ctx.presetManager.create()`；返回新预设的 id、名称、文件、工具、顺序与工具面来源。 |
+
+`preset_create` 必填 `id`、`name`、`identity`、`promptRoot`；可选 `promptFiles`、`tools`、`description`、`toolFace`、`agentInstructions`、`order`。省略 `tools` 表示默认面（`tool-web`），空数组表示无工具；同时给出 `toolFace` 与 `tools` 时二者必须描述同一工具集，以工具面顺序为准。
+
+### Web 面板
+
+- 左侧边栏入口 `sidebar.panellist`（id `presets`，order 30）打开主面板 `presets`。
+- 列表页展示合并清单，带 `managed` / `in use` / 诊断徽章与工具数量；内置预设和使用中预设的删除按钮被禁用。
+- 创建页包含元数据、提示词根选择、有序文件选择、工具开关与工具面选择；“新建预设”进入后带可见的“返回”操作，再次显示列表时重新读取。
+- 自定义面可命名保存；只有选中的自定义面显示删除操作。
+
+### Host 服务
+
+`ctx.presetManager`（命名空间 `presetManager`）提供 `list`、`listToolFaces`、`createToolFace`、`deleteToolFace`、`create`、`delete`、`listPromptCandidates`。拒绝以 `presetManager/<CODE>` 跨线传递，例如 `PRESET_ID_INVALID`、`PRESET_ID_EXISTS`、`PRESET_IN_USE`、`PROMPT_ROOT_MISSING`、`PROMPT_FILE_INVALID`、`PROMPT_FILES_EMPTY`、`TOOL_UNAVAILABLE`、`TOOL_FACE_NOT_FOUND`、`STATE_INVALID`、`STATE_WRITE_FAILED`。
 
 ## 环境要求
 
@@ -68,42 +122,13 @@ dsh plugin --profile <profile> add link:<绝对路径>
 
 ## 使用
 
-### UI 入口
-
-左侧边栏入口 `sidebar.panellist`（id `presets`，order 30）打开主面板 `presets`。
-
-- **预设列表页**：展示合并后的清单，带 `managed`（受管）、`in use`（使用中）与诊断徽章，以及工具数量；内置预设与使用中预设的删除按钮被禁用。
-- **创建页**：点击“新建预设”进入，带可见的“返回”操作；再次显示列表时会重新读取。
-
-### 创建页内容
-
-- 元数据：`id`、`name`、`description`、`identity`、`order`。
-- 提示词根目录：由 Host 目录选择器提供绝对路径；`listPromptCandidates` 列出根目录下直接的 `*.md` 文件及大小，选择顺序即渲染顺序。
-- 工具配置：每个目录工具一个复选框；探针无法激活的工具会被禁用并显示诊断；按工具面（tool face）一键重写全部复选框。
-- 工具面：default / common / existing / custom 四类；自定义面可命名保存，且只有选中的自定义面显示删除操作。
-
-### 模型工具
-
-| 工具 | 行为 |
-|---|---|
-| `preset_list` | 只读：返回合并清单、目录工具及其可用性、全部工具面；传入 `promptRoot` 时额外列出该目录下非空 `*.md` 文件及大小。 |
-| `preset_create` | 校验草稿 → 解析提示词根与文件 → 取得本次调用权限 → 委托 `ctx.presetManager.create()`；返回新预设的 id、名称、文件、工具、顺序与工具面来源。 |
-
-`preset_create` 关键参数：`id`、`name`、`identity`、`promptRoot` 必填；`promptFiles`、`tools`、`description`、`toolFace`、`agentInstructions`、`order` 可选。`tools` 省略表示默认面（`tool-web`）；空数组表示无工具；同时给出 `toolFace` 与 `tools` 时二者必须描述同一工具集，以工具面顺序为准。
-
-可选编排器 `relentlessSword` 存在时，工具会显示中文名（`preset_create` → 创建预设，`preset_list` → 列出预设）；不存在时以 id 正常运行。
-
-### 事件
-
-`prompt-files` 子插件在预设作用域内为每个 Agent 注册一段 `complete: true`、`interpolate: false` 的系统提示段；在 `agent/pre-step` 比对每个文件的 SHA-256，变化时注入一条 `source.kind = 'elysia-prompt-change'`、`form: 'snapshot'` 的提示快照（内容为 `{ action: 'add'|'modify'|'remove', path }` 数组），并原位替换上一条，不会累积。
-
 ### 典型操作
 
 1. 打开侧边栏“预设”面板，确认当前清单与工具可用性。
 2. 点击“新建预设”，填写 `id`/`name`/`identity`，选择提示词根与有序文件。
 3. 勾选工具；若已有常用组合，直接选择对应工具面，或调整后“保存为工具面”。
 4. 保存后回到列表验证；也可让模型调用 `preset_list` 复核，或由 `preset_create` 在脚本/代理流程中创建。
-5. 删除仅限受管且未被任何会话记录的预设；被使用中的预误会拒绝并给出会话 id。
+5. 删除仅限受管且未被任何会话记录的预设；使用中的预误会拒绝并给出会话 id。
 6. 预设只影响之后启动的会话；已有会话继续使用其记录的预设，创建预设不会切换当前会话。
 
 ## 数据与权限
@@ -126,10 +151,6 @@ dsh plugin --profile <profile> add link:<绝对路径>
 - 删除策略：任何会话（含离线存储会话、已归档会话）记录过的预设都会以 `PRESET_IN_USE` 拒绝删除；`force` 只用于清理“注册已丢失”的文档项，不会覆盖使用中检查。
 - 删除预设不会删除提示词文件，也不会删除自定义工具面；`prompt-files` 对提示词文件只读，从不写入。
 
-### 服务接口与错误
-
-Host 服务 `ctx.presetManager`（命名空间 `presetManager`）提供 `list`、`listToolFaces`、`createToolFace`、`deleteToolFace`、`create`、`delete`、`listPromptCandidates`。拒绝以 `presetManager/<CODE>` 跨线传递，例如 `PRESET_ID_INVALID`、`PRESET_ID_EXISTS`、`PRESET_IN_USE`、`PROMPT_ROOT_MISSING`、`PROMPT_FILE_INVALID`、`PROMPT_FILES_EMPTY`、`TOOL_UNAVAILABLE`、`TOOL_FACE_NOT_FOUND`、`STATE_INVALID`、`STATE_WRITE_FAILED`。
-
 ## 开发
 
 ```sh
@@ -141,7 +162,7 @@ pnpm run build        # 产出 lib/host/
 pnpm run bundle       # 产出 lib/client.js 供 Web 外壳加载
 ```
 
-本包为独立工程：从 npm 解析精确 `0.2.2-rc.5` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需 harness 检出即可执行。
+本包为独立工程：从 npm 解析精确 `0.2.2-rc.5` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需额外检出即可执行。
 
 ---
 
