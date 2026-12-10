@@ -81,7 +81,7 @@ Install on a target profile with the DSH plugin command (replace `<profile>`):
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # From npm
-dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.1
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.2
 
 # Local development: link an absolute path
 dsh plugin --profile <profile> add link:<absolute-path>
