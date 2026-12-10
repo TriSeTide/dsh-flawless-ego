@@ -1,5 +1,9 @@
 # flawless-ego · 无瑕之人
 
+> **面向 DSH 的 Agent 预设管理插件**：把提示词文件、身份与工具组注册成可复用预设，并提供 Web 面板与模型工具。
+
+## 这个插件是什么
+
 一个独立的 DSH 插件，用来管理 Agent 预设：它把「提示词文件 + 身份 + 工具组 + 固定压缩组」注册成可选预设，并提供 Web 管理面板与两个模型工具，用来创建、盘点、删除预设。你可以在图形界面里完成全部配置，也可以让模型在运行时用 `preset_list` / `preset_create` 自助管理，不必手写 YAML 或维护脚本。
 
 ## 用途
@@ -81,7 +85,7 @@
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # 从 npm 安装
-dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.2
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.3
 
 # 开发态：链接本地绝对路径
 dsh plugin --profile <profile> add link:<绝对路径>
@@ -164,6 +168,10 @@ pnpm run bundle       # 产出 lib/client.js 供 Web 外壳加载
 
 本包为独立工程：从 npm 解析精确 `0.2.2-rc.5` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需额外检出即可执行。
 
----
+## English
 
-English documentation: [README.en.md](./README.en.md)
+[English README →](./README.en.md)
+
+## License
+
+MIT

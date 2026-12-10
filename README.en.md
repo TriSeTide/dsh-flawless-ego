@@ -1,5 +1,9 @@
 # flawless-ego · Flawless-Ego
 
+> **An Agent preset management plugin for DSH**: register prompt files, identity, and tool groups as reusable presets, with a Web panel and model tools.
+
+## What this plugin is
+
 A standalone DSH plugin that manages Agent presets. It registers "prompt files + identity + tool group + fixed compaction group" as selectable presets, and adds a Web management panel plus two model tools to create, inspect, and delete them. You can configure everything in the GUI, or let a model manage presets at runtime with `preset_list` / `preset_create` — no hand-written YAML and no custom scripts.
 
 ## Use cases
@@ -72,7 +76,7 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 - **Node.js**: `>=24.9.0`
 - The running profile must provide the `tools` service (model tools) and the Web client (sidebar panel). Without `tools`, the panel and Host service still work.
 
-## Install
+## Installation
 
 Install on a target profile with the DSH plugin command (replace `<profile>`):
 
@@ -81,7 +85,7 @@ Install on a target profile with the DSH plugin command (replace `<profile>`):
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # From npm
-dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.2
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.3
 
 # Local development: link an absolute path
 dsh plugin --profile <profile> add link:<absolute-path>
@@ -151,7 +155,7 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 - Delete policy: a preset recorded by any session (including offline stored and archived sessions) is refused with `PRESET_IN_USE`; `force` only clears an entry whose registration is gone and never overrides the in-use check.
 - Deleting a preset never deletes prompt files or custom tool faces; `prompt-files` only reads prompt files.
 
-## Develop
+## Development
 
 ```sh
 cd flawless-ego
@@ -164,6 +168,10 @@ pnpm run bundle       # emits lib/client.js for the Web shell
 
 The package is standalone: it resolves the exact `0.2.2-rc.5` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without an extra checkout.
 
----
+## 中文
 
-中文文档：[README.md](./README.md)
+[中文 README →](./README.md)
+
+## License
+
+MIT
