@@ -77,11 +77,11 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 Install on a target profile with the DSH plugin command (replace `<profile>`):
 
 ```sh
-# From npm (once published)
-dsh plugin --profile <profile> add @elysium/flawless-ego@0.1.0
-
 # From GitHub
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
+
+# From npm
+dsh plugin --profile <profile> add @elysium/flawless-ego@0.1.0
 
 # Local development: link an absolute path
 dsh plugin --profile <profile> add link:<absolute-path>

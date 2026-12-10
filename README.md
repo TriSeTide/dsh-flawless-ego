@@ -77,11 +77,11 @@
 在目标 profile 上通过 DSH 插件命令安装（`<profile>` 替换为实际 profile 名）：
 
 ```sh
-# 从 npm 安装（发布到 npm 后）
-dsh plugin --profile <profile> add @elysium/flawless-ego@0.1.0
-
 # 从 GitHub 安装
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
+
+# 从 npm 安装
+dsh plugin --profile <profile> add @elysium/flawless-ego@0.1.0
 
 # 开发态：链接本地绝对路径
 dsh plugin --profile <profile> add link:<绝对路径>
