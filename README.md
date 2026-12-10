@@ -2,6 +2,8 @@
 
 管理 Agent 预设清单的 DSH 插件：注册、列出、删除引用磁盘提示词文件的预设，并为每个预设配置它组合的工具组。
 
+> **套件说明**：本插件是 [Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness)（ElyH）套件的一部分；在父仓库 [TriSeTide/Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness) 中配合整套 ElyH 插件使用效果最佳。
+
 ## 简介
 
 - **预设即组合**：一个受管预设由提示词文件、身份注入、常用时间上下文、工具组和固定压缩组组成；本插件负责把这份组合注册到 Agent 预设注册表。

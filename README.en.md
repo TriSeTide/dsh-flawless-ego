@@ -2,6 +2,8 @@
 
 A DSH plugin that manages the Agent preset roster: register, list, and delete presets that reference prompt files on disk, and choose the tool group each preset composes.
 
+> **Suite note**: This plugin is part of the [Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness) (ElyH) suite. It works best in the parent repository [TriSeTide/Elysium-Harness](https://github.com/TriSeTide/Elysium-Harness) together with the full set of ElyH plugins.
+
 ## Overview
 
 - **A preset is a composition**: prompt files, identity, normal time context, a tool group, and a fixed compaction group; this plugin registers that composition with the Agent preset registry.
