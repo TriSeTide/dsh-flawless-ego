@@ -1,4 +1,4 @@
-# flawless-ego (Flawless-Ego)
+# flawless-ego · Flawless-Ego
 
 A standalone DSH plugin that manages Agent presets. It registers "prompt files + identity + tool group + fixed compaction group" as selectable presets, and adds a Web management panel plus two model tools to create, inspect, and delete them. You can configure everything in the GUI, or let a model manage presets at runtime with `preset_list` / `preset_create` — no hand-written YAML and no custom scripts.
 
