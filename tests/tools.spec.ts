@@ -351,19 +351,19 @@ function toolRowsOf(definition: PresetDefinition | undefined): FlatRow[] {
 }
 
 describe('package independence', () => {
-  it('is @elysium/flawless-ego with no capability-core or panel dependency', async () => {
+  it('is @trisetide/flawless-ego with no capability-core or panel dependency', async () => {
     const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
       name?: string
       peerDependencies?: Record<string, string>
       devDependencies?: Record<string, string>
       peerDependenciesMeta?: Record<string, unknown>
     }
-    expect(pkg.name).toBe('@elysium/flawless-ego')
-    expect(pkg.peerDependencies?.['@elysium/capability-core']).toBeUndefined()
-    expect(pkg.devDependencies?.['@elysium/capability-core']).toBeUndefined()
-    expect(pkg.peerDependencies?.['@elysium/capability-panel']).toBeUndefined()
-    expect(pkg.devDependencies?.['@elysium/capability-panel']).toBeUndefined()
-    expect(pkg.peerDependenciesMeta?.['@elysium/capability-panel']).toBeUndefined()
+    expect(pkg.name).toBe('@trisetide/flawless-ego')
+    expect(pkg.peerDependencies?.['@trisetide/capability-core']).toBeUndefined()
+    expect(pkg.devDependencies?.['@trisetide/capability-core']).toBeUndefined()
+    expect(pkg.peerDependencies?.['@trisetide/capability-panel']).toBeUndefined()
+    expect(pkg.devDependencies?.['@trisetide/capability-panel']).toBeUndefined()
+    expect(pkg.peerDependenciesMeta?.['@trisetide/capability-panel']).toBeUndefined()
   })
 })
 

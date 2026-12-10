@@ -3,7 +3,7 @@
  * and the change notice share one read, so the notice always describes the same
  * bytes the prompt will render.
  *
- * @module @elysium/flawless-ego/prompt-source
+ * @module @trisetide/flawless-ego/prompt-source
  */
 import type { PromptBundle, PromptChange, PromptFileSnapshot } from './types.ts';
 /** Marker prefixed to the one line that names unreadable files. */

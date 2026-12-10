@@ -7,7 +7,7 @@
  * catalog, so a stored id always resolves to the same module and configuration
  * the create page showed.
  *
- * @module @elysium/flawless-ego/definition
+ * @module @trisetide/flawless-ego/definition
  */
 
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -15,7 +15,7 @@ import type { PresetRecord } from './document.ts'
 import { toolRowsFor } from './tool-catalog.ts'
 
 /** Subpath of this package the preset child row mounts. */
-export const PROMPT_FILES_PLUGIN = '@elysium/flawless-ego/prompt-files'
+export const PROMPT_FILES_PLUGIN = '@trisetide/flawless-ego/prompt-files'
 
 /** Loader row id of the optional workspace-instructions child. */
 export const AGENT_INSTRUCTIONS_ROW_ID = 'agent-instructions'

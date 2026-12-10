@@ -2,7 +2,7 @@
  * Coded failures of the preset manager. The code is the discriminator on both
  * sides of the Remote boundary; the message carries the operator-facing detail.
  *
- * @module @elysium/flawless-ego/errors
+ * @module @trisetide/flawless-ego/errors
  */
 /** Every refusal the manager can answer. */
 export type PresetErrorCode = 

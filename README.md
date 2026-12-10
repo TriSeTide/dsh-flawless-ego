@@ -1,4 +1,4 @@
-# @elysium/flawless-ego（无瑕之人）
+# @trisetide/flawless-ego（无瑕之人）
 
 一个独立的 DSH 插件，用来管理 Agent 预设：它把「提示词文件 + 身份 + 工具组 + 固定压缩组」注册成可选预设，并提供 Web 管理面板与两个模型工具，用来创建、盘点、删除预设。你可以在图形界面里完成全部配置，也可以让模型在运行时用 `preset_list` / `preset_create` 自助管理，不必手写 YAML 或维护脚本。
 
@@ -41,7 +41,7 @@
 
 ### 提示词文件
 
-- 本包的 `prompt-files` 子入口（`@elysium/flawless-ego/prompt-files`）在预设作用域内为每个 Agent 注册一段 `complete: true`、`interpolate: false` 的系统提示段，文件顺序即渲染顺序。
+- 本包的 `prompt-files` 子入口（`@trisetide/flawless-ego/prompt-files`）在预设作用域内为每个 Agent 注册一段 `complete: true`、`interpolate: false` 的系统提示段，文件顺序即渲染顺序。
 - 配置的文件不可读时会在提示中显式标出，不会静默丢弃。
 - `agent/pre-step` 逐文件比对 SHA-256，注入 `source.kind = 'elysia-prompt-change'`、`form: 'snapshot'` 的通知，内容为 `{ action: 'add' | 'modify' | 'remove', path }` 数组；`surfaceOp: 'replace'` 原位替换上一条。
 - 会话首次观测作为基线，因此不会告知会话启动前的历史修改。
@@ -81,7 +81,7 @@
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # 从 npm 安装
-dsh plugin --profile <profile> add @elysium/flawless-ego@0.1.0
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.0
 
 # 开发态：链接本地绝对路径
 dsh plugin --profile <profile> add link:<绝对路径>
@@ -94,11 +94,11 @@ dsh plugin --profile <profile> add link:<绝对路径>
 ```json
 {
   "dependencies": {
-    "@elysium/flawless-ego": "github:TriSeTide/dsh-flawless-ego"
+    "@trisetide/flawless-ego": "github:TriSeTide/dsh-flawless-ego"
   },
   "dsh": {
     "profile": {
-      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@elysium/flawless-ego"]
+      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@trisetide/flawless-ego"]
     }
   }
 }
@@ -111,7 +111,7 @@ dsh plugin --profile <profile> add link:<绝对路径>
 ```yaml
 - insert:
     - id: elysia-flawless-ego
-      name: '@elysium/flawless-ego'
+      name: '@trisetide/flawless-ego'
       config:
         stateDir: !!js dshHomePath('flawless-ego')
 ```

@@ -4,7 +4,7 @@
  * the id shape, the display name, the absolute root, containment of each file,
  * and at least one non-empty body.
  *
- * @module @elysium/flawless-ego/validation
+ * @module @trisetide/flawless-ego/validation
  */
 import type { PresetDraft, PromptCandidate } from './types.ts';
 import type { PresetRecord } from './document.ts';

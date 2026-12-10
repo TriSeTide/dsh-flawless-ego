@@ -3,7 +3,7 @@
  * enum both read this list, so adding a family cannot update one and miss the
  * other.
  *
- * @module @elysium/flawless-ego/tool-face-kinds
+ * @module @trisetide/flawless-ego/tool-face-kinds
  */
 /** Every face family a preset may record. */
 export declare const TOOL_FACE_KINDS: readonly ["default", "common", "existing", "custom"];

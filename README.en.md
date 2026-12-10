@@ -1,4 +1,4 @@
-# @elysium/flawless-ego (Flawless-Ego)
+# @trisetide/flawless-ego (Flawless-Ego)
 
 A standalone DSH plugin that manages Agent presets. It registers "prompt files + identity + tool group + fixed compaction group" as selectable presets, and adds a Web management panel plus two model tools to create, inspect, and delete them. You can configure everything in the GUI, or let a model manage presets at runtime with `preset_list` / `preset_create` — no hand-written YAML and no custom scripts.
 
@@ -41,7 +41,7 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 
 ### Prompt files
 
-- The `@elysium/flawless-ego/prompt-files` child registers one `complete: true`, `interpolate: false` system-prompt section per Agent inside the preset scope; file order is render order.
+- The `@trisetide/flawless-ego/prompt-files` child registers one `complete: true`, `interpolate: false` system-prompt section per Agent inside the preset scope; file order is render order.
 - A configured file that becomes unreadable is named in the prompt instead of being dropped silently.
 - On `agent/pre-step` it compares per-file SHA-256 hashes and injects a `source.kind = 'elysia-prompt-change'`, `form: 'snapshot'` notice containing a `{ action: 'add' | 'modify' | 'remove', path }` array; `surfaceOp: 'replace'` replaces the previous notice in place.
 - A session's first observation is its baseline, so edits made before it started are not reported.
@@ -81,7 +81,7 @@ Install on a target profile with the DSH plugin command (replace `<profile>`):
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # From npm
-dsh plugin --profile <profile> add @elysium/flawless-ego@0.1.0
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.0
 
 # Local development: link an absolute path
 dsh plugin --profile <profile> add link:<absolute-path>
@@ -94,11 +94,11 @@ Equivalently, the profile `package.json` declares the dependency and the bundle 
 ```json
 {
   "dependencies": {
-    "@elysium/flawless-ego": "github:TriSeTide/dsh-flawless-ego"
+    "@trisetide/flawless-ego": "github:TriSeTide/dsh-flawless-ego"
   },
   "dsh": {
     "profile": {
-      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@elysium/flawless-ego"]
+      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@trisetide/flawless-ego"]
     }
   }
 }
@@ -111,7 +111,7 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 ```yaml
 - insert:
     - id: elysia-flawless-ego
-      name: '@elysium/flawless-ego'
+      name: '@trisetide/flawless-ego'
       config:
         stateDir: !!js dshHomePath('flawless-ego')
 ```

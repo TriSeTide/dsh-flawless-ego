@@ -2,7 +2,7 @@
  * Client-safe payloads of the preset manager. Types only: no runtime code, so
  * the browser half can import this module without pulling Host dependencies.
  *
- * @module @elysium/flawless-ego/types
+ * @module @trisetide/flawless-ego/types
  */
 /** One prompt file the manager can offer for a preset, relative to its root. */
 export interface PromptCandidate {

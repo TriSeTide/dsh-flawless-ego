@@ -7,7 +7,7 @@
  * Agent composed under that preset; the change notice follows each of them
  * separately. Mirrors `@deepseek-ai/dsh-time-context`'s preset-scope handling.
  *
- * @module @elysium/flawless-ego/prompt-files
+ * @module @trisetide/flawless-ego/prompt-files
  */
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';

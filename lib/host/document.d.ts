@@ -5,7 +5,7 @@
  * `agentPresets.register()` is the only writer of roster state, and this file is
  * the manager's source of truth for re-registration.
  *
- * @module @elysium/flawless-ego/document
+ * @module @trisetide/flawless-ego/document
  */
 import type { ToolFaceRef } from './types.ts';
 /** File name of the manager document inside the configured state directory. */

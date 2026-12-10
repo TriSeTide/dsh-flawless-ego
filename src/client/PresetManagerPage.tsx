@@ -3,7 +3,7 @@
  * navigation to the dedicated create page. Back from the create page returns
  * here; the list is re-read whenever it is shown.
  *
- * @module @elysium/flawless-ego/client/PresetManagerPage
+ * @module @trisetide/flawless-ego/client/PresetManagerPage
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'

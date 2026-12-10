@@ -2,7 +2,7 @@
  * Localized copy for the Host's refusal codes. A code the page does not know
  * falls back to the Host message, so a newer Host still explains itself.
  *
- * @module @elysium/flawless-ego/client/errors
+ * @module @trisetide/flawless-ego/client/errors
  */
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'

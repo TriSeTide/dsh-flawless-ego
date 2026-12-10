@@ -3,7 +3,7 @@
  * vendored harness has no generated `ctx.remote` namespace, so this module
  * speaks the same `/api` channel the generated wrappers use.
  *
- * @module @elysium/flawless-ego/client/api
+ * @module @trisetide/flawless-ego/client/api
  */
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'

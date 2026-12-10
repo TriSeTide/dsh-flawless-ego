@@ -1,5 +1,5 @@
 {
-  "name": "@elysium/flawless-ego",
+  "name": "@trisetide/flawless-ego",
   "description": "Elysium/Flawless-Ego (无瑕之人): register, list, and delete Agent presets that reference prompt files on disk",
   "version": "0.1.0",
   "type": "module",

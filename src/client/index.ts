@@ -4,7 +4,7 @@
  * the dedicated create page with its tool-face configuration. It never creates
  * a session and never edits prompt content.
  *
- * @module @elysium/flawless-ego/client
+ * @module @trisetide/flawless-ego/client
  */
 
 import type { Context } from '@deepseek-ai/cordis'

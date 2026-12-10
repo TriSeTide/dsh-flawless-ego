@@ -13,6 +13,6 @@
 # directory was moved to `flawless-ego` with the roster intact.
 - insert:
     - id: elysia-flawless-ego
-      name: '@elysium/flawless-ego'
+      name: '@trisetide/flawless-ego'
       config:
         stateDir: !!js dshHomePath('flawless-ego')

@@ -14,7 +14,7 @@
  * capability core; the Chinese display names are optional metadata for the
  * orchestrator when it is present.
  *
- * @module @elysium/flawless-ego
+ * @module @trisetide/flawless-ego
  */
 
 import { randomUUID } from 'node:crypto'
