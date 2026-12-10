@@ -81,7 +81,7 @@
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # 从 npm 安装
-dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.0
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.1
 
 # 开发态：链接本地绝对路径
 dsh plugin --profile <profile> add link:<绝对路径>
