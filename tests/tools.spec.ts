@@ -277,6 +277,7 @@ async function setup(options: SetupOptions = {}): Promise<ToolEnv> {
   ctx.provide('agentPresets', presets as never)
   ctx.provide('agents', { list: () => [], get: () => undefined } as never)
   ctx.provide('sessionQuery', { listSessions: async () => [] } as never)
+  ctx.provide('sessionProjections', { getProjectionsFromCache: () => undefined } as never)
   if (options.withTools !== false) ctx.provide('tools', tools as never)
   if (orchestrator !== undefined) ctx.provide('relentlessSword', orchestrator as never)
   if (options.withSandboxPolicy !== false) {
@@ -438,12 +439,8 @@ describe('registration', () => {
     expect(env.ctx.tools.get('preset_create')?.name).toBe('preset_create')
     expect(env.ctx.tools.get('preset_list')?.name).toBe('preset_list')
 
-    const toolSet = await env.ctx.tools.resolve({
-      agent: env.agent,
-      modelSelection: { provider: 'mock', model: 'mock' },
-      signal: new AbortController().signal,
-    })
-    expect([...toolSet.view(env.agent).keys()]).toEqual(expect.arrayContaining(['preset_create', 'preset_list']))
+    expect(env.ctx.tools.getAll(env.agent).map(tool => tool.name))
+      .toEqual(expect.arrayContaining(['preset_create', 'preset_list']))
 
     const batch = await env.ctx.tools.execute({
       calls: [
@@ -458,7 +455,6 @@ describe('registration', () => {
       ],
       signal: new AbortController().signal,
       agent: env.agent,
-      toolSet,
     })
 
     const [listed, created] = batch.results
@@ -474,7 +470,6 @@ describe('registration', () => {
     })
     expect(await readFile(join(env.stateDir, DOCUMENT_FILE_NAME), 'utf8')).toContain('preset-one')
 
-    toolSet.dispose()
     await fiber.dispose()
     expect(env.ctx.tools.get('preset_create')).toBeUndefined()
     expect(env.ctx.tools.get('preset_list')).toBeUndefined()
@@ -609,19 +604,19 @@ describe('preset_create', () => {
     // workspace-write without an approval channel would fail in the guard; the
     // availability check must run first, so the code below proves the ordering.
     const env = await setup({ mode: 'workspace-write' })
-    env.presets.pendingModules.set('@deepseek-ai/dsh-tool-office', 'officeKit')
+    env.presets.pendingModules.set('@deepseek-ai/dsh-tool-document', 'documentKit')
     const catalog = await callTool(env, 'preset_list', {}) as {
       tools: { id: string; available: boolean; reason?: string }[]
     }
-    expect(catalog.tools.find(tool => tool.id === 'tool-office')).toMatchObject({
+    expect(catalog.tools.find(tool => tool.id === 'tool-document')).toMatchObject({
       available: false,
-      reason: expect.stringContaining('officeKit') as string,
+      reason: expect.stringContaining('documentKit') as string,
     })
     const failure = await toolFailure(() => callTool(env, 'preset_create', createArgs(env.promptDir, {
-      tools: ['tool-office'],
+      tools: ['tool-document'],
     })))
     expect(failure.code).toBe('TOOL_UNAVAILABLE')
-    expect(failure.message).toContain('officeKit')
+    expect(failure.message).toContain('documentKit')
     expect(env.presets.definitions.has('preset-one')).toBe(false)
   })
 

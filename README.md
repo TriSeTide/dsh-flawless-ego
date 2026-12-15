@@ -37,7 +37,7 @@
 
 ### 工具组与工具面
 
-- 封闭目录共 14 项：`tool-web`、`tool-fs`、`tool-fs-search`、`tool-bash`（仅 POSIX）、`tool-pwsh`（仅 Windows）、`tool-todo`、`tool-ask-user`、`tool-skill`、`tool-jobs`、`tool-goal`、`tool-subagent`、`tool-agent-team`、`tool-present`、`tool-office`。
+- 封闭目录共 14 项：`tool-web`、`tool-fs`、`tool-fs-search`、`tool-bash`（仅 POSIX）、`tool-pwsh`（仅 Windows）、`tool-todo`、`tool-ask-user`、`tool-skill`、`tool-jobs`、`tool-goal`、`tool-subagent`、`tool-agent-team`、`tool-present`、`tool-document`。
 - 目录项携带固定配置与平台门控，因此保存的工具 id 与页面展示的模块和配置始终一致。
 - 内置工具面：默认 `tool-web`，以及 `none`、`search`、`search-files`、`full`；此外可按已注册预设生成 existing 面。
 - 自定义面：可命名保存为 `custom-<hex>`，可选择删除；内置面只读。
@@ -72,8 +72,8 @@
 
 ## 环境要求
 
-- **DSH**：`>=0.2.2-rc.5 <0.3.0`
-- **Node.js**：`>=24.9.0`
+- **DSH**：`^0.3.0-rc.2`
+- **Node.js**：`^24.22.3 || >=26.13.1`
 - 运行 profile 需提供 `tools` 服务（模型工具）与 Web 客户端（侧边栏面板）；缺少 `tools` 时面板与 Host 服务仍可用。
 
 ## 安装
@@ -85,7 +85,7 @@
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # 从 npm 安装
-dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.3
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.4
 
 # 开发态：链接本地绝对路径
 dsh plugin --profile <profile> add link:<绝对路径>
@@ -141,6 +141,7 @@ dsh plugin --profile <profile> add link:<绝对路径>
 
 - 管理文档为 `<stateDir>/presets.json`，当前版本 `2`，通过“临时文件 + 一次 rename”原子写入。
 - 结构包含 `presets`（预设记录）与 `toolFaces`（自定义工具面）。版本 1 文档可直接读取，在下一次写入时升级为版本 2。
+- DSH 0.2.3-alpha.2 将 Office 工具改名为 Document 工具（`@deepseek-ai/dsh-tool-document`，行 id `tool-document`）；旧文档里的 `tool-office` id 会在读取时映射为 `tool-document`，并在下一次写入时回写。
 - `stateDir` 默认来自 `dshHomePath('flawless-ego')`，即当前 harness home 下的插件状态目录。
 
 ### 凭据
@@ -159,14 +160,14 @@ dsh plugin --profile <profile> add link:<绝对路径>
 
 ```sh
 cd flawless-ego
-pnpm install          # 安装 npm 上 0.2.2-rc.5 的 @deepseek-ai/dsh-*
+pnpm install          # 安装 npm 上 0.3.0-rc.2 的 @deepseek-ai/dsh-*
 pnpm run typecheck    # tsc --noEmit
-pnpm test             # vitest，82 个用例
+pnpm test             # vitest，84 个用例
 pnpm run build        # 产出 lib/host/
 pnpm run bundle       # 产出 lib/client.js 供 Web 外壳加载
 ```
 
-本包为独立工程：从 npm 解析精确 `0.2.2-rc.5` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需额外检出即可执行。
+本包为独立工程：从 npm 解析精确 `0.3.0-rc.2` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需额外检出即可执行。
 
 ## English
 

@@ -42,6 +42,25 @@ export const DEFAULT_TOOL_IDS: readonly string[] = ['tool-web']
 /** Id of the built-in default face. */
 export const DEFAULT_FACE_ID = 'default'
 
+/**
+ * Tool ids earlier releases wrote into the manager document and its custom
+ * faces, mapped to the id this build's catalog uses. DSH 0.2.3-alpha.2 renamed
+ * the office tools: the package is `@deepseek-ai/dsh-tool-document` and the
+ * row id is `tool-document`.
+ */
+export const LEGACY_TOOL_IDS: Readonly<Record<string, string>> = {
+  'tool-office': 'tool-document',
+}
+
+/**
+ * Resolve a stored tool id to its current catalog id.
+ * @param id - tool id from a document, draft, or face.
+ * @returns the canonical id, or the input unchanged when it names no legacy id.
+ */
+export function canonicalToolId(id: string): string {
+  return LEGACY_TOOL_IDS[id] ?? id
+}
+
 /** Tool ids that make up the default face, resolved through the catalog. */
 export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   {
@@ -79,7 +98,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   },
   { id: 'tool-agent-team', module: '@deepseek-ai/dsh-tool-agent-team' },
   { id: 'tool-present', module: '@deepseek-ai/dsh-tool-present' },
-  { id: 'tool-office', module: '@deepseek-ai/dsh-tool-office' },
+  { id: 'tool-document', module: '@deepseek-ai/dsh-tool-document' },
 ]
 
 /** One built-in face beside the default one. */
@@ -104,7 +123,8 @@ export const COMMON_FACES: readonly CommonToolFace[] = [
  * @returns the entry, or undefined when the catalog does not know the id.
  */
 export function findTool(id: string): ToolCatalogEntry | undefined {
-  return TOOL_CATALOG.find(entry => entry.id === id)
+  const canonical = canonicalToolId(id)
+  return TOOL_CATALOG.find(entry => entry.id === canonical)
 }
 
 /**
@@ -116,8 +136,9 @@ export function partitionToolIds(ids: readonly string[]): { known: string[]; unk
   const known: string[] = []
   const unknown: string[] = []
   for (const id of ids) {
-    if (findTool(id) === undefined) unknown.push(id)
-    else if (!known.includes(id)) known.push(id)
+    const canonical = canonicalToolId(id)
+    if (findTool(canonical) === undefined) unknown.push(id)
+    else if (!known.includes(canonical)) known.push(canonical)
   }
   return { known, unknown }
 }

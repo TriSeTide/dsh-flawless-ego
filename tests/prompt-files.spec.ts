@@ -8,11 +8,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { bindScopeParent, createScope, type ScopeKey } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import {
+  MemorySessionDataService, createUnpublishedSession, unsupportedInbox, unsupportedModel,
+} from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as promptFiles from '../src/prompt-files.ts'
 import { MISSING_FILES_MARKER } from '../src/prompt-source.ts'
 
@@ -66,6 +70,8 @@ async function mount(options: MountOptions): Promise<Harness> {
     await writeFile(join(root, name), body, 'utf8')
   }
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, {})
   const key: ScopeKey = {}
   const scope = createScope(ctx, key)
@@ -74,7 +80,7 @@ async function mount(options: MountOptions): Promise<Harness> {
     files: [...options.files],
     ...(options.identity === undefined ? {} : { identity: options.identity }),
   })
-  const session = Session.create(SessionId('session-1'))
+  const session = await createUnpublishedSession(ctx, { id: SessionId('session-1') })
   const agent = sessionAgent(session)
   bindScopeParent(agent, key)
   onTestFinished(async () => {

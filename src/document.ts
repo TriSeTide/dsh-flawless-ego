@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { ToolFaceKind, ToolFaceRef } from './types.ts'
-import { DEFAULT_TOOL_IDS } from './tool-catalog.ts'
+import { DEFAULT_TOOL_IDS, canonicalToolId } from './tool-catalog.ts'
 import { PresetManagerError, describeError } from './errors.ts'
 
 /** File name of the manager document inside the configured state directory. */
@@ -116,6 +116,21 @@ function optionalStringList(value: unknown, label: string, file: string): string
 }
 
 /**
+ * Map persisted tool ids to the ids this build's catalog uses, dropping the
+ * duplicate a legacy id would leave beside its replacement.
+ * @param ids - stored tool ids in their recorded order.
+ * @returns canonical ids in first-seen order.
+ */
+function canonicalToolIdList(ids: readonly string[]): string[] {
+  const out: string[] = []
+  for (const id of ids) {
+    const canonical = canonicalToolId(id)
+    if (!out.includes(canonical)) out.push(canonical)
+  }
+  return out
+}
+
+/**
  * Validate a stored face reference.
  * @param value - candidate `toolFace` field.
  * @param label - position label used in the diagnostic.
@@ -137,6 +152,7 @@ function parseFaceRef(value: unknown, label: string, file: string): ToolFaceRef 
 /**
  * Validate one stored preset entry. A record written before tool faces existed
  * carries no `tools`; it keeps the network-search face it was created with.
+ * A stored legacy tool id resolves to this build's canonical catalog id.
  * @param value - candidate entry from the parsed document.
  * @param index - position in the array, used in the diagnostic.
  * @param file - document path, used in the diagnostic.
@@ -186,7 +202,7 @@ function parseRecord(value: unknown, index: number, file: string): PresetRecord 
     promptFiles: files,
     // A record written before tool faces existed has no `tools` key. An explicit
     // empty list is the chat-only face and means what it says.
-    tools: storedTools === undefined ? [...DEFAULT_TOOL_IDS] : storedTools,
+    tools: storedTools === undefined ? [...DEFAULT_TOOL_IDS] : canonicalToolIdList(storedTools),
     createdAt,
     ...(description === undefined ? {} : { description }),
     ...(order === undefined ? {} : { order }),
@@ -216,7 +232,7 @@ function parseFaces(value: unknown, file: string): ToolFaceRecord[] {
     if (tools === undefined || tools.length === 0) throw invalid(file, `${label} has no tools`)
     if (seen.has(id)) throw invalid(file, `duplicate tool face id "${id}"`)
     seen.add(id)
-    faces.push({ id, name, tools })
+    faces.push({ id, name, tools: canonicalToolIdList(tools) })
   }
   return faces
 }

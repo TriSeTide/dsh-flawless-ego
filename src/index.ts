@@ -22,7 +22,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { AgentPreset } from '@deepseek-ai/dsh-agent-preset-registry'
 import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-projection-cache'
+import type {} from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-title/types'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
@@ -138,7 +138,7 @@ function managedRow(record: PresetRecord, inUse: InUseState): PresetSummary {
 /** Host service owning the manager document and every registration it made. */
 export class PresetManager extends TypertRemoteService {
   /** Prerequisite services: the preset roster, the Agent registry, and session reads. */
-  static inject = ['agentPresets', 'agents', 'sessionQuery']
+  static inject = ['agentPresets', 'agents', 'sessionProjections', 'sessionQuery']
 
   /** Resolves once the document is open and every owned preset is registered. */
   readonly ready: Promise<void>
@@ -654,11 +654,11 @@ export class PresetManager extends TypertRemoteService {
       index.set(preset, entry)
     }
 
-    const cache = this.ctx.get('sessionProjectionCache')
+    const projections = this.ctx.sessionProjections
     const live = new Set<string>()
     for (const agent of this.ctx.agents.list()) {
       live.add(agent.session.id)
-      const title = cache?.cachedSnapshot(agent.session.header, ['title'])?.values.title
+      const title = projections.getProjectionsFromCache(agent.session.header, ['title'])?.values.title
       add(
         this.ctx.agentPresets.presetForSession(agent.session),
         agent.session.id,
@@ -668,7 +668,7 @@ export class PresetManager extends TypertRemoteService {
 
     for (const record of await this.ctx.sessionQuery.listSessions()) {
       if (live.has(record.header.id)) continue
-      const cached = cache?.cachedSnapshot(record.header, ['agentPreset', 'title'])
+      const cached = projections.getProjectionsFromCache(record.header, ['agentPreset', 'title'])
       const title = cached?.values.title
       add(
         await this.storedSessionPreset(record.header, cached?.values.agentPreset),
@@ -716,9 +716,9 @@ export class PresetManager extends TypertRemoteService {
     if (typeof cached === 'string') return cached
     if (cached === null) return undefined
     try {
-      const preset = await this.ctx.sessionQuery.inspectSession(header.id, session =>
-        this.ctx.agentPresets.presetForSession(session))
-      if (preset !== null) return preset
+      using observation = await this.ctx.sessionQuery.observeSession(header.id)
+      const preset = observation.projections?.values.agentPreset
+      if (typeof preset === 'string') return preset
     } catch (error: unknown) {
       this.ctx.logger.warn(
         `flawless-ego: could not read the preset of stored session "${header.id}"; falling back to its header: ${describeError(error)}`,
@@ -801,7 +801,7 @@ export const Config: z<Config> = z.object({
 export const name = 'flawless-ego'
 
 /** Prerequisite services of the Host row. */
-export const inject = ['agentPresets', 'agents', 'sessionQuery']
+export const inject = ['agentPresets', 'agents', 'sessionProjections', 'sessionQuery']
 
 /**
  * Display-metadata surface of the optional orchestrator. It names tools for the

@@ -37,7 +37,7 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 
 ### Tool group and tool faces
 
-- A closed 14-entry catalog: `tool-web`, `tool-fs`, `tool-fs-search`, `tool-bash` (POSIX only), `tool-pwsh` (Windows only), `tool-todo`, `tool-ask-user`, `tool-skill`, `tool-jobs`, `tool-goal`, `tool-subagent`, `tool-agent-team`, `tool-present`, `tool-office`.
+- A closed 14-entry catalog: `tool-web`, `tool-fs`, `tool-fs-search`, `tool-bash` (POSIX only), `tool-pwsh` (Windows only), `tool-todo`, `tool-ask-user`, `tool-skill`, `tool-jobs`, `tool-goal`, `tool-subagent`, `tool-agent-team`, `tool-present`, `tool-document`.
 - Catalog entries carry fixed configuration and platform gates, so a saved tool id always means the module and configuration the page showed.
 - Built-in faces: default `tool-web`, plus `none`, `search`, `search-files`, and `full`; existing faces are derived from registered presets.
 - Custom faces: saved as `custom-<hex>` and deletable; built-in faces are read-only.
@@ -72,8 +72,8 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 
 ## Requirements
 
-- **DSH**: `>=0.2.2-rc.5 <0.3.0`
-- **Node.js**: `>=24.9.0`
+- **DSH**: `^0.3.0-rc.2`
+- **Node.js**: `^24.22.3 || >=26.13.1`
 - The running profile must provide the `tools` service (model tools) and the Web client (sidebar panel). Without `tools`, the panel and Host service still work.
 
 ## Installation
@@ -85,7 +85,7 @@ Install on a target profile with the DSH plugin command (replace `<profile>`):
 dsh plugin --profile <profile> add github:TriSeTide/dsh-flawless-ego
 
 # From npm
-dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.3
+dsh plugin --profile <profile> add @trisetide/flawless-ego@0.1.4
 
 # Local development: link an absolute path
 dsh plugin --profile <profile> add link:<absolute-path>
@@ -141,6 +141,7 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 
 - The manager document is `<stateDir>/presets.json`, version `2`, written atomically through a temporary file plus one rename.
 - It holds `presets` (records) and `toolFaces` (custom faces). A version 1 document is read directly and upgraded on the next write.
+- DSH 0.2.3-alpha.2 renamed the Office tools to Document tools (`@deepseek-ai/dsh-tool-document`, row id `tool-document`); a stored `tool-office` id is read as `tool-document` and written back on the next write.
 - `stateDir` defaults to `dshHomePath('flawless-ego')` under the current harness home.
 
 ### Credentials
@@ -159,14 +160,14 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 
 ```sh
 cd flawless-ego
-pnpm install          # installs @deepseek-ai/dsh-* 0.2.2-rc.5 from npm
+pnpm install          # installs @deepseek-ai/dsh-* 0.3.0-rc.2 from npm
 pnpm run typecheck    # tsc --noEmit
-pnpm test             # vitest, 82 specs
+pnpm test             # vitest, 84 specs
 pnpm run build        # emits lib/host/
 pnpm run bundle       # emits lib/client.js for the Web shell
 ```
 
-The package is standalone: it resolves the exact `0.2.2-rc.5` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without an extra checkout.
+The package is standalone: it resolves the exact `0.3.0-rc.2` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without an extra checkout.
 
 ## 中文
 

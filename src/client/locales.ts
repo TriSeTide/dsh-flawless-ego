@@ -100,7 +100,7 @@ export const zh = {
   toolSubagent: '子代理',
   toolAgentTeam: '智能体团队',
   toolPresent: '交付文件',
-  toolOffice: 'Office 文档',
+  toolDocument: '文档',
   errorIdShape: '标识只能包含小写字母、数字和连字符。',
   errorIdExists: '该标识已被占用。',
   errorName: '名称不能为空。',
@@ -214,7 +214,7 @@ export const en = {
   toolSubagent: 'Subagents',
   toolAgentTeam: 'Agent teams',
   toolPresent: 'Present files',
-  toolOffice: 'Office documents',
+  toolDocument: 'Documents',
   errorIdShape: 'The id allows lowercase letters, digits, and hyphens only.',
   errorIdExists: 'That id is already taken.',
   errorName: 'The name cannot be blank.',
@@ -246,7 +246,7 @@ export const TOOL_LABEL_KEYS: Readonly<Record<string, PresetManagerLocaleKey>> =
   'tool-subagent': 'toolSubagent',
   'tool-agent-team': 'toolAgentTeam',
   'tool-present': 'toolPresent',
-  'tool-office': 'toolOffice',
+  'tool-document': 'toolDocument',
 }
 
 /** Localized label of each built-in and common face id. */

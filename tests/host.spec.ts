@@ -13,8 +13,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { entryListProblem, type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import type { AgentPreset } from '@deepseek-ai/dsh-agent-preset-registry'
-import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
+import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
 import * as presetManager from '../src/index.ts'
 import { DOCUMENT_FILE_NAME } from '../src/document.ts'
 import { PROMPT_FILES_PLUGIN, TOOLS_ROW_ID, buildPresetDefinition } from '../src/definition.ts'
@@ -126,24 +126,35 @@ class FakeSessionUsage {
   readonly titleBySession = new Map<string, string>()
   readonly archivedSessionIds: string[] = []
 
+  constructor(private readonly presets?: FakePresets) {}
+
   async listSessions(): Promise<{ header: SessionHeader; live: boolean; persisted: boolean }[]> {
     return this.records.map(record => ({ ...record, persisted: true }))
   }
 
-  async inspectSession<T>(sessionId: string, read: (session: Session) => T): Promise<T> {
+  /** One observation whose projection value is the preset fake log lookup answers. */
+  async observeSession(sessionId: string): Promise<{
+    projections: { values: { agentPreset: string | null } }
+    [Symbol.dispose](): void
+  }> {
     const record = this.records.find(candidate => candidate.header.id === sessionId)
     if (record === undefined) throw new Error(`session ${sessionId} not found`)
-    return read({ id: record.header.id } as Session)
+    return {
+      projections: { values: { agentPreset: this.presets?.presetBySession.get(sessionId) ?? null } },
+      [Symbol.dispose]() {},
+    }
   }
 
-  cachedSnapshot(
+  getProjectionsFromCache(
     header: SessionHeader,
+    keys?: readonly string[],
   ): { asOfSeq: number; values: { agentPreset?: string; title?: string } } | undefined {
     const values: { agentPreset?: string; title?: string } = {}
+    const wanted = (key: string): boolean => keys === undefined || keys.includes(key)
     const preset = this.cachedPresetBySession.get(header.id)
     const title = this.titleBySession.get(header.id)
-    if (preset !== undefined) values.agentPreset = preset
-    if (title !== undefined) values.title = title
+    if (preset !== undefined && wanted('agentPreset')) values.agentPreset = preset
+    if (title !== undefined && wanted('title')) values.title = title
     return Object.keys(values).length === 0 ? undefined : { asOfSeq: 0, values }
   }
 
@@ -189,12 +200,12 @@ async function setup(options: { stateDir?: string; presets?: FakePresets; prompt
   const promptDir = options.promptDir ?? await promptRoot({ 'SOUL.md': 'soul body' })
   const presets = options.presets ?? new FakePresets()
   const agents: { session: Session }[] = []
-  const usage = new FakeSessionUsage()
+  const usage = new FakeSessionUsage(presets)
   const ctx = new Context()
   ctx.provide('agentPresets', presets as never)
   ctx.provide('agents', { list: () => agents, get: () => undefined } as never)
   ctx.provide('sessionQuery', usage as never)
-  ctx.provide('sessionProjectionCache', usage as never)
+  ctx.provide('sessionProjections', usage as never)
   ctx.provide('workspaceRegistry', usage as never)
   const fiber = await ctx.plugin(presetManager, { stateDir })
   onTestFinished(async () => {
@@ -214,6 +225,11 @@ function storedHeader(id: string, agentPreset?: string): SessionHeader {
     isSeeded: false,
     ...(agentPreset === undefined ? {} : { agentPreset }),
   }
+}
+
+/** A live Session stand-in carrying the identity and header the manager reads. */
+function liveSession(id: string): Session {
+  return { id: SessionId(id), header: storedHeader(id) } as unknown as Session
 }
 
 /** A complete draft over one prompt root. */
@@ -435,7 +451,7 @@ describe('list', () => {
   it('reports the live sessions running a preset', async () => {
     const env = await setup()
     await env.ctx.presetManager.create(draftFor(env.promptDir))
-    const session = Session.create(SessionId('session-live'))
+    const session = liveSession('session-live')
     env.agents.push({ session })
     env.presets.presetBySession.set(session.id, 'elysia-conscious')
 
@@ -601,6 +617,53 @@ describe('persistence', () => {
     expect(document.version).toBe(1)
   })
 
+  it('migrates persisted tool-office ids to tool-document in presets and custom faces', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'elysia-state-office-'))
+    const promptDir = await promptRoot({ 'SOUL.md': 'soul body' })
+    onTestFinished(async () => {
+      await rm(stateDir, { recursive: true, force: true })
+      await rm(promptDir, { recursive: true, force: true })
+    })
+    await writeFile(join(stateDir, DOCUMENT_FILE_NAME), JSON.stringify({
+      version: 2,
+      presets: [{
+        id: 'elysia-conscious',
+        name: 'Elysia conscious',
+        identity: 'You are Elysia.',
+        promptRoot: promptDir,
+        promptFiles: ['SOUL.md'],
+        tools: ['tool-web', 'tool-office'],
+        createdAt: '2026-11-22T00:00:00.000Z',
+      }],
+      toolFaces: [{ id: 'custom-office', name: 'Office', tools: ['tool-office'] }],
+    }), 'utf8')
+
+    const env = await setup({ stateDir, promptDir })
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.tools).toEqual(['tool-web', 'tool-document'])
+    expect(row?.unknownTools).toBeUndefined()
+    expect(toolRowsOf(env.presets.definitions.get('elysia-conscious')).map(tool => tool.name))
+      .toEqual(['@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-document'])
+    const catalog = await env.ctx.presetManager.listToolFaces()
+    expect(catalog.tools.find(tool => tool.id === 'tool-document')?.module)
+      .toBe('@deepseek-ai/dsh-tool-document')
+    expect(catalog.faces.find(face => face.kind === 'custom')?.tools).toEqual(['tool-document'])
+
+    // A later mutation writes the canonical ids back to the document.
+    await env.ctx.presetManager.createToolFace({ name: 'Other', tools: ['tool-web'] })
+    const document = JSON.parse(await readFile(join(stateDir, DOCUMENT_FILE_NAME), 'utf8'))
+    expect(document.presets[0].tools).toEqual(['tool-web', 'tool-document'])
+    expect(document.toolFaces[0].tools).toEqual(['tool-document'])
+  })
+
+  it('accepts the legacy tool-office id from a draft and records tool-document', async () => {
+    const env = await setup()
+    const row = await env.ctx.presetManager.create(draftFor(env.promptDir, { tools: ['tool-office'] }))
+    expect(row.tools).toEqual(['tool-document'])
+    expect(toolRowsOf(env.presets.definitions.get('elysia-conscious')).map(tool => tool.name))
+      .toEqual(['@deepseek-ai/dsh-tool-document'])
+  })
+
   it('refuses to open a malformed document', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'elysia-state-bad-'))
     await writeFile(join(stateDir, DOCUMENT_FILE_NAME), '{"version":9,"presets":[]}', 'utf8')
@@ -613,6 +676,7 @@ describe('persistence', () => {
     ctx.provide('agentPresets', new FakePresets() as never)
     ctx.provide('agents', { list: () => [], get: () => undefined } as never)
     ctx.provide('sessionQuery', new FakeSessionUsage() as never)
+    ctx.provide('sessionProjections', new FakeSessionUsage() as never)
     await expect(ctx.plugin(presetManager, { stateDir })).rejects.toThrow()
     await ctx.fiber.dispose()
   })
@@ -641,7 +705,7 @@ describe('delete', () => {
   it('refuses a preset a live session runs, naming the session', async () => {
     const env = await setup()
     await env.ctx.presetManager.create(draftFor(env.promptDir))
-    const session = Session.create(SessionId('session-live'))
+    const session = liveSession('session-live')
     env.agents.push({ session })
     env.presets.presetBySession.set(session.id, 'elysia-conscious')
 
@@ -748,15 +812,15 @@ describe('tool faces', () => {
 
   it('lists a tool the deployment cannot activate, marked unavailable, and leaves faces free of it', async () => {
     const env = await setup()
-    env.presets.pendingModules.set('@deepseek-ai/dsh-tool-office', 'officeKit')
+    env.presets.pendingModules.set('@deepseek-ai/dsh-tool-document', 'documentKit')
     const catalog = await env.ctx.presetManager.listToolFaces()
 
-    expect(catalog.tools.find(tool => tool.id === 'tool-office')).toMatchObject({
+    expect(catalog.tools.find(tool => tool.id === 'tool-document')).toMatchObject({
       available: false,
-      reason: expect.stringContaining('waiting for officeKit'),
+      reason: expect.stringContaining('waiting for documentKit'),
     })
     const full = catalog.faces.find(face => face.kind === 'common' && face.id === 'full')
-    expect(full?.tools).not.toContain('tool-office')
+    expect(full?.tools).not.toContain('tool-document')
     expect(full?.tools).toContain('tool-web')
   })
 

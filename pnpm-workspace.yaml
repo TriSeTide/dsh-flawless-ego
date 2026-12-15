@@ -6,5 +6,10 @@ packages:
 nodeLinker: hoisted
 autoInstallPeers: true
 
-# Nothing here ships a native or install-script payload.
+# Nothing here ships a native install-script payload. The one install script is
+# dsh-subprocess-local's chmod of the node-pty spawn helper, which this plugin
+# does not use; deny it explicitly so pnpm can finish the install.
 onlyBuiltDependencies: []
+
+allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': false

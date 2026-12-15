@@ -9,7 +9,7 @@ import {
 } from '../src/client/tool-face-state.ts'
 import type { ToolFace } from '../src/types.ts'
 
-const TOOLS = ['tool-web', 'tool-fs', 'tool-fs-search', 'tool-office']
+const TOOLS = ['tool-web', 'tool-fs', 'tool-fs-search', 'tool-document']
 
 describe('tool switches', () => {
   it('keeps a switch for every offered tool', () => {
@@ -19,7 +19,7 @@ describe('tool switches', () => {
       'tool-web': true,
       'tool-fs': false,
       'tool-fs-search': false,
-      'tool-office': false,
+      'tool-document': false,
     })
   })
 
@@ -42,8 +42,8 @@ describe('tool switches', () => {
   })
 
   it('reads enabled tools in catalog order, not toggle order', () => {
-    const switches = switchesForFace(TOOLS, ['tool-office', 'tool-fs'])
-    expect(enabledTools(switches, TOOLS)).toEqual(['tool-fs', 'tool-office'])
+    const switches = switchesForFace(TOOLS, ['tool-document', 'tool-fs'])
+    expect(enabledTools(switches, TOOLS)).toEqual(['tool-fs', 'tool-document'])
   })
 
   it('allows deleting a custom face only', () => {

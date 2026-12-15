@@ -35,6 +35,19 @@ export interface ToolCatalogEntry {
 export declare const DEFAULT_TOOL_IDS: readonly string[];
 /** Id of the built-in default face. */
 export declare const DEFAULT_FACE_ID = "default";
+/**
+ * Tool ids earlier releases wrote into the manager document and its custom
+ * faces, mapped to the id this build's catalog uses. DSH 0.2.3-alpha.2 renamed
+ * the office tools: the package is `@deepseek-ai/dsh-tool-document` and the
+ * row id is `tool-document`.
+ */
+export declare const LEGACY_TOOL_IDS: Readonly<Record<string, string>>;
+/**
+ * Resolve a stored tool id to its current catalog id.
+ * @param id - tool id from a document, draft, or face.
+ * @returns the canonical id, or the input unchanged when it names no legacy id.
+ */
+export declare function canonicalToolId(id: string): string;
 /** Tool ids that make up the default face, resolved through the catalog. */
 export declare const TOOL_CATALOG: readonly ToolCatalogEntry[];
 /** One built-in face beside the default one. */
