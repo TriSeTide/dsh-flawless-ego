@@ -33,6 +33,19 @@ function rpcReturning(...results: ConnectionRpcResult<unknown>[]) {
 
 const ROW: PresetSummary = { id: 'elysia', managed: true, inUse: [] }
 
+const DETAIL = {
+  id: 'elysia',
+  name: 'Elysia',
+  identity: 'You are Elysia.',
+  agentInstructions: false,
+  promptRoot: '/tmp/prompts',
+  promptFiles: ['SOUL.md'],
+  tools: ['tool-web'],
+  toolFace: { kind: 'default', id: 'default' },
+  createdAt: '2026-11-22T00:00:00.000Z',
+  inUse: [],
+}
+
 const FACE = { kind: 'custom', id: 'custom-1', name: 'Mine', tools: ['tool-web'] }
 
 const CATALOG = {
@@ -96,6 +109,42 @@ describe('preset manager adapter', () => {
     await expect(api.create(draft, SIGNAL)).resolves.toEqual(ROW)
     expect(calls[0]?.endpoint).toBe('presetManager/create')
     expect(calls[0]?.payload).toEqual({ args: { draft } })
+  })
+
+  it('reads one preset detail for the edit form and rejects a malformed detail', async () => {
+    const good = rpcReturning({ ok: true, value: DETAIL })
+    await expect(createPresetManagerApi(good.rpc).read('elysia', SIGNAL)).resolves.toEqual(DETAIL)
+    expect(good.calls[0]).toEqual({
+      channel: '/api',
+      endpoint: 'presetManager/read',
+      payload: { args: { id: 'elysia' } },
+    })
+
+    const bad = rpcReturning({ ok: true, value: { id: 'elysia', name: 'Elysia' } })
+    await expect(createPresetManagerApi(bad.rpc).read('elysia', SIGNAL))
+      .rejects.toThrow('preset-manager/invalid-read-response')
+  })
+
+  it('updates one preset with the fields present in the edit form and validates the reply', async () => {
+    const { calls, rpc } = rpcReturning({ ok: true, value: ROW })
+    const update = {
+      name: 'Renamed',
+      description: null,
+      promptFiles: ['SOUL.md'],
+      tools: ['tool-web', 'tool-cordis'],
+      toolFace: null,
+      order: null,
+    }
+    await expect(createPresetManagerApi(rpc).update('elysia', update, SIGNAL)).resolves.toEqual(ROW)
+    expect(calls[0]).toEqual({
+      channel: '/api',
+      endpoint: 'presetManager/update',
+      payload: { args: { id: 'elysia', update } },
+    })
+
+    const bad = rpcReturning({ ok: true, value: { managed: true } })
+    await expect(createPresetManagerApi(bad.rpc).update('elysia', update, SIGNAL))
+      .rejects.toThrow('preset-manager/invalid-update-response')
   })
 
   it('omits absent delete options and sends present ones', async () => {

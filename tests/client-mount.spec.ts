@@ -81,7 +81,7 @@ describe('preset manager entries', () => {
     const injected = panel?.options.inject?.() as { api?: Record<string, unknown> } | undefined
     expect(Object.keys(injected?.api ?? {}).toSorted()).toEqual([
       'create', 'createToolFace', 'deleteToolFace', 'list', 'listPromptCandidates', 'listToolFaces',
-      'pickDirectory', 'remove',
+      'pickDirectory', 'read', 'remove', 'update',
     ])
   })
 

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  PresetDraft, PresetSummary, PromptCandidate, ToolFace, ToolFaceCatalog,
+  PresetDraft, PresetSummary, PresetUpdate, PromptCandidate, ToolFace, ToolFaceCatalog,
 } from '../types.ts'
 import type { PresetManagerApi } from './api.ts'
 import { describeFailure } from './errors.ts'
@@ -48,10 +48,14 @@ export interface PresetCreatePageProps {
   readonly api: PresetManagerApi
   /** Localized copy. */
   readonly t: Translate<PresetManagerLocaleKey>
+  /** Existing manager-owned preset to edit; omitted for the create page. */
+  readonly editId?: string
   /** Return to the manager list. */
   readonly onBack: () => void
   /** Report a created preset so the list refreshes and announces it. */
   readonly onCreated: (row: PresetSummary) => void
+  /** Report an updated preset so the list refreshes and announces it. */
+  readonly onUpdated?: (row: PresetSummary) => void
 }
 
 /** Every tool id the catalog offers, in display order. */
@@ -85,8 +89,11 @@ function FaceOptions({ faces, t }: { readonly faces: readonly ToolFace[]; readon
   )
 }
 
-/** Render the create page. */
-export function PresetCreatePage({ api, t, onBack, onCreated }: PresetCreatePageProps): ReactNode {
+/** Render the create or edit page. */
+export function PresetCreatePage({
+  api, t, editId, onBack, onCreated, onUpdated,
+}: PresetCreatePageProps): ReactNode {
+  const editing = editId !== undefined
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -102,6 +109,8 @@ export function PresetCreatePage({ api, t, onBack, onCreated }: PresetCreatePage
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
+  const [loadingEdit, setLoadingEdit] = useState(editing)
+  const [loadError, setLoadError] = useState<string | undefined>(undefined)
 
   const seedTools = useCallback((catalog: ToolFaceCatalog): ToolState => {
     const fallback = catalog.faces.find(face => face.kind === 'default') ?? catalog.faces.find(face => face.kind === 'common' && face.id === 'none')
@@ -117,17 +126,55 @@ export function PresetCreatePage({ api, t, onBack, onCreated }: PresetCreatePage
   useEffect(() => {
     let current = true
     const controller = new AbortController()
+    setLoadError(undefined)
     void Promise.resolve()
-      .then(() => api.listToolFaces(controller.signal))
-      .then((catalog) => {
+      .then(async () => {
+        const catalog = await api.listToolFaces(controller.signal)
+        if (editId === undefined) return { catalog }
+        const detail = await api.read(editId, controller.signal)
+        return { catalog, detail }
+      })
+      .then((result) => {
         if (!current) return
-        setTools(seedTools(catalog))
-      }, () => { if (current) setTools({ status: 'error' }) })
+        if ('detail' in result) {
+          const { catalog, detail } = result
+          setTools({
+            status: 'ready',
+            catalog,
+            switches: switchesForFace(catalogToolIds(catalog), detail.tools),
+            face: detail.toolFace?.id,
+            faceKind: detail.toolFace?.kind,
+          })
+          setId(detail.id)
+          setName(detail.name)
+          setDescription(detail.description ?? '')
+          setIdentity(detail.identity)
+          setAgentInstructions(detail.agentInstructions)
+          setOrder(detail.order === undefined ? '' : String(detail.order))
+          setRoot(detail.promptRoot)
+          setSelected([...detail.promptFiles])
+          setCandidates({ status: 'loading' })
+          setLoadingEdit(false)
+          void api.listPromptCandidates(detail.promptRoot, controller.signal)
+            .then(
+              (items) => { if (current) setCandidates({ status: 'ready', items }) },
+              () => { if (current) setCandidates({ status: 'error' }) },
+            )
+        } else {
+          setTools(seedTools(result.catalog))
+          setLoadingEdit(false)
+        }
+      }, (error: unknown) => {
+        if (!current) return
+        setTools({ status: 'error' })
+        setLoadingEdit(false)
+        if (editing) setLoadError(describeFailure(error, t))
+      })
     return () => {
       current = false
       controller.abort()
     }
-  }, [api, seedTools])
+  }, [api, editId, editing, seedTools, t])
 
   const readyTools = tools.status === 'ready' ? tools : undefined
   const toolIds = readyTools === undefined ? [] : catalogToolIds(readyTools.catalog)
@@ -258,60 +305,92 @@ export function PresetCreatePage({ api, t, onBack, onCreated }: PresetCreatePage
       setFailure(t('filesRequired'))
       return
     }
+    const trimmedOrder = order.trim()
+    const parsedOrder = trimmedOrder === '' ? undefined : Number(trimmedOrder)
+    if (parsedOrder !== undefined && (!Number.isInteger(parsedOrder) || parsedOrder < 0)) {
+      setFailure(t('invalidOrder'))
+      return
+    }
     // A failed catalog read leaves no switches; submitting then would silently
     // create a chat-only preset instead of the face the operator meant.
     if (readyTools === undefined) {
       setFailure(t('toolsError'))
       return
     }
-    const draft: PresetDraft = {
-      id,
+    const trimmedDescription = description.trim()
+    const face = readyTools.face === undefined || readyTools.faceKind === undefined
+      ? undefined
+      : { kind: readyTools.faceKind, id: readyTools.face }
+    const shared = {
       name: name.trim(),
       promptRoot: root,
       promptFiles: [...selected],
       identity: identity.trim(),
       agentInstructions,
       tools: enabledTools(switches, toolIds),
-      ...(readyTools?.face === undefined || readyTools.faceKind === undefined
-        ? {}
-        : { toolFace: { kind: readyTools.faceKind, id: readyTools.face } }),
-      ...(description.trim() === '' ? {} : { description: description.trim() }),
-      ...(order.trim() === '' ? {} : { order: Number(order) }),
+      ...(face === undefined ? {} : { toolFace: face }),
+    }
+    const finish = (row: PresetSummary): void => {
+      setBusy(false)
+      if (editing) (onUpdated ?? onCreated)(row)
+      else onCreated(row)
+    }
+    const failed = (error: unknown): void => {
+      setBusy(false)
+      setFailure(describeFailure(error, t))
     }
     setBusy(true)
     const controller = new AbortController()
-    void api.create(draft, controller.signal).then((row) => {
-      setBusy(false)
-      onCreated(row)
-    }, (error: unknown) => {
-      setBusy(false)
-      setFailure(describeFailure(error, t))
-    })
+    if (editId === undefined) {
+      const draft: PresetDraft = {
+        id,
+        ...shared,
+        ...(trimmedDescription === '' ? {} : { description: trimmedDescription }),
+        ...(parsedOrder === undefined ? {} : { order: parsedOrder }),
+      }
+      void api.create(draft, controller.signal).then(finish, failed)
+      return
+    }
+    const update: PresetUpdate = {
+      ...shared,
+      toolFace: face ?? null,
+      description: trimmedDescription === '' ? null : trimmedDescription,
+      order: parsedOrder ?? null,
+    }
+    void api.update(editId, update, controller.signal).then(finish, failed)
   }
 
   const chosenTools = enabledTools(switches, toolIds)
+  const shownFailure = failure ?? loadError
+  const title = t(editing ? 'editTitle' : 'createTitle')
 
   return (
     <div className={css.shell}>
-      <div className={css.page} aria-busy={busy || tools.status === 'loading'}>
+      <div className={css.page} aria-busy={busy || loadingEdit || tools.status === 'loading'}>
       <header className={css.header}>
         <span className={css.headerLeading}>
-          <button type="button" className={css.secondary} onClick={onBack} disabled={busy}>
+          <button type="button" className={css.secondary} onClick={onBack} disabled={busy || loadingEdit}>
             {t('backAction')}
           </button>
-          <h2 className={css.title}>{t('createTitle')}</h2>
+          <h2 className={css.title}>{title}</h2>
         </span>
       </header>
-      <p className={css.subtitle}>{t('createSubtitle')}</p>
+      <p className={css.subtitle}>{t(editing ? 'editSubtitle' : 'createSubtitle')}</p>
 
       {notice === undefined ? null : <p className={css.notice} role="status">{notice}</p>}
-      {failure === undefined ? null : <p className={css.failure} role="alert">{failure}</p>}
+      {shownFailure === undefined ? null : <p className={css.failure} role="alert">{shownFailure}</p>}
+      {loadingEdit ? <p className={css.hint}>{t('loadingEdit')}</p> : null}
 
-      <section className={css.card} aria-label={t('createTitle')}>
+      <section className={css.card} aria-label={title}>
         <div className={css.fields}>
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('fieldId')}</span>
-            <input value={id} onChange={(event) => { setId(event.currentTarget.value) }} />
+            <input
+              value={id}
+              readOnly={editing}
+              disabled={editing}
+              onChange={(event) => { setId(event.currentTarget.value) }}
+            />
             <span className={css.fieldHint}>{t('fieldIdHint')}</span>
           </label>
           <label className={css.field}>
@@ -329,6 +408,7 @@ export function PresetCreatePage({ api, t, onBack, onCreated }: PresetCreatePage
           <label className={css.field}>
             <span className={css.fieldLabel}>{t('fieldOrder')}</span>
             <input value={order} inputMode="numeric" onChange={(event) => { setOrder(event.currentTarget.value) }} />
+            <span className={css.fieldHint}>{t('fieldOrderHint')}</span>
           </label>
           <label className={`${css.field} ${css.checkboxRow}`}>
             <span className={css.fieldLabel}>{t('fieldAgentInstructions')}</span>
@@ -477,8 +557,13 @@ export function PresetCreatePage({ api, t, onBack, onCreated }: PresetCreatePage
           {' · '}
           {t('toolCount', { count: String(chosenTools.length) })}
         </span>
-        <button type="button" className={css.primary} onClick={submit} disabled={busy || readyTools === undefined}>
-          {busy ? t('creating') : t('createAction')}
+        <button
+          type="button"
+          className={css.primary}
+          onClick={submit}
+          disabled={busy || loadingEdit || readyTools === undefined}
+        >
+          {busy ? t(editing ? 'saving' : 'creating') : t(editing ? 'saveAction' : 'createAction')}
         </button>
       </div>
     </div>

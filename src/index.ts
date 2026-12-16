@@ -29,19 +29,20 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import type {} from '@deepseek-ai/dsh-workspace'
 import type {
   CustomToolFaceInput, ToolFace, ToolFaceCatalog, ToolOption,
-  DeletePresetOptions, PresetDraft, PresetInUseSession, PresetSummary, PromptCandidate, PromptPreview,
+  DeletePresetOptions, PresetDetail, PresetDraft, PresetInUseSession, PresetSummary, PresetUpdate,
+  PromptCandidate, PromptPreview,
 } from './types.ts'
 import { PresetDocumentStore, type PresetRecord, type ToolFaceRecord } from './document.ts'
 import { buildPresetDefinition } from './definition.ts'
 import { PresetManagerError, describeError, type PresetErrorCode } from './errors.ts'
-import { normalizeDraft, readPromptCandidates, assertToolFaceName } from './validation.ts'
+import { assertPresetId, assertToolFaceName, normalizeDraft, normalizeUpdate, readPromptCandidates } from './validation.ts'
 import { readPromptBundle } from './prompt-source.ts'
 import {
   PRESET_CREATE_NAME_ZH, PRESET_CREATE_TOOL, PRESET_LIST_NAME_ZH, PRESET_LIST_TOOL,
   buildPresetCreateTool, buildPresetListTool, sandboxPresetCreateGuard,
 } from './tools.ts'
 import {
-  COMMON_FACES, DEFAULT_FACE_ID, DEFAULT_TOOL_IDS, TOOL_CATALOG, findTool,
+  COMMON_FACES, DEFAULT_FACE_ID, DEFAULT_TOOL_IDS, TOOL_CATALOG,
   isToolModule, partitionToolIds, toolIdsForModules, toolRowsFor,
 } from './tool-catalog.ts'
 
@@ -95,6 +96,52 @@ interface InUseSessionEntry {
   readonly id: string
   /** Latest recorded title, when known. */
   title?: string
+}
+
+/**
+ * How many stored session logs one usage scan reads at a time.
+ *
+ * Cold listings otherwise read every uncached session sequentially, so the
+ * latency grows with the session count. The bound keeps one `list` request from
+ * opening an unbounded number of session snapshots concurrently.
+ */
+const STORED_SESSION_READ_CONCURRENCY = 6
+
+/** Recorded preset and title of one stored session, read from its own log. */
+interface StoredSessionUsage {
+  /** Session identity. */
+  readonly id: string
+  /** Preset recorded by the log, or the header default when the log is unreadable. */
+  readonly preset: string | undefined
+  /** Latest recorded title, when the observation supplied one. */
+  readonly title?: string
+  /** Whether the observation computed title projections, so no title batch is needed. */
+  readonly titleRead: boolean
+}
+
+/**
+ * Run async workers over a list with at most `limit` in flight, preserving the
+ * caller's ability to collect results by index.
+ * @param items - work items in input order.
+ * @param limit - maximum concurrent workers.
+ * @param worker - async body receiving each item and its index.
+ */
+async function forEachBounded<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let next = 0
+  const run = async (): Promise<void> => {
+    for (;;) {
+      const index = next
+      next += 1
+      const item = items[index]
+      if (item === undefined) return
+      await worker(item, index)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => run()))
 }
 
 /** Empty usage for a preset no session records. */
@@ -349,6 +396,81 @@ export class PresetManager extends TypertRemoteService {
   }
 
   /**
+   * Read one manager-owned preset as its edit form prefills it. Bundle- and
+   * profile-declared presets stay outside the manager's write surface and are
+   * refused here, just like a delete or update of them.
+   * @param id - preset identity.
+   * @returns the full stored record, usage, and registration diagnostic.
+   */
+  @Remote('read')
+  async read(id: string): Promise<PresetDetail> {
+    try {
+      await this.ready
+      assertPresetId(id)
+      const record = this.requireStore().find(id)
+      if (record === undefined) {
+        const registry = await this.ctx.agentPresets.list()
+        if (registry.some(preset => preset.id === id)) {
+          throw new PresetManagerError(
+            'PRESET_NOT_MANAGED',
+            `preset "${id}" is declared by a bundle or profile; the manager cannot edit it`,
+            { presetId: id, reason: 'immutable' },
+          )
+        }
+        throw new PresetManagerError('PRESET_NOT_FOUND', `no preset "${id}" is registered`, { presetId: id })
+      }
+      return await this.detailFor(record)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
+   * Edit one manager-owned preset in place. Identity, creation time, and
+   * document position are preserved; fields the update omits keep their stored
+   * value. The replacement definition is registered before the document is
+   * rewritten, and either step rolls back to the old definition when the other
+   * fails, so the roster and the document never intentionally diverge.
+   * @param id - preset identity.
+   * @param update - present fields to change.
+   * @returns the updated roster row.
+   */
+  @Remote('update')
+  async update(id: string, update: PresetUpdate): Promise<PresetSummary> {
+    try {
+      await this.ready
+      assertPresetId(id)
+      const store = this.requireStore()
+      const current = store.find(id)
+      if (current === undefined) {
+        const registry = await this.ctx.agentPresets.list()
+        if (registry.some(preset => preset.id === id)) {
+          throw new PresetManagerError(
+            'PRESET_NOT_MANAGED',
+            `preset "${id}" is declared by a bundle or profile; the manager cannot edit it`,
+            { presetId: id, reason: 'immutable' },
+          )
+        }
+        throw new PresetManagerError('PRESET_NOT_FOUND', `no preset "${id}" is registered`, { presetId: id })
+      }
+      const { record, changed } = await normalizeUpdate(update, current, store.listFaces().map(face => face.id))
+      if (!changed) {
+        return managedRow(current, (await this.inUseIndex()).get(id) ?? emptyInUse())
+      }
+      const wasRegistered = await this.replaceOwned(current, record)
+      try {
+        await store.update(record)
+      } catch (error: unknown) {
+        await this.rollbackWriteFailure(current, record, wasRegistered, error)
+        throw error
+      }
+      return managedRow(record, (await this.inUseIndex()).get(record.id) ?? emptyInUse())
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
    * Remove one manager-owned preset. A preset any session records is always
    * refused: its roster entry is what that session resumes on, whether the
    * session is live now or stored and offline. Custom tool faces are
@@ -450,7 +572,9 @@ export class PresetManager extends TypertRemoteService {
   /**
    * Build the faces that come from registered presets.
    * @param available - tool ids this deployment can compose.
-   * @returns one face per preset with a tool row, filtered to available tools.
+   * @returns one face per preset with at least one catalog tool, filtered to
+   * available tools. Composition rows outside the catalog are ignored, so these
+   * faces never claim to be partial copies of an unmanaged preset.
    */
   private async existingPresetFaces(available: ReadonlySet<string>): Promise<ToolFace[]> {
     const inventory: readonly Composition[] = await this.ctx.agentPresets.compositionInventory()
@@ -459,22 +583,151 @@ export class PresetManager extends TypertRemoteService {
       if (preset.broken !== undefined) continue
       const modules = preset.rows.map(row => row.moduleName).filter(isToolModule)
       if (modules.length === 0) continue
-      const mapped = toolIdsForModules(modules)
-      const missing = [...mapped.missing]
-      for (const id of mapped.ids) {
-        if (available.has(id)) continue
-        const entry = findTool(id)
-        if (entry !== undefined && !missing.includes(entry.module)) missing.push(entry.module)
-      }
+      const ids = toolIdsForModules(modules)
+      if (ids.length === 0) continue
+      const tools = ids.filter(id => available.has(id))
+      if (tools.length === 0) continue
       faces.push({
         kind: 'existing',
         id: preset.id,
         name: preset.name ?? preset.id,
-        tools: mapped.ids.filter(id => available.has(id)),
-        ...(missing.length === 0 ? {} : { missing, partial: true }),
+        tools,
       })
     }
     return faces
+  }
+
+  /**
+   * Full editable view of one manager-owned record.
+   * @param record - stored manager-owned preset.
+   * @returns its fields, recorded usage, and current registration diagnostic.
+   */
+  private async detailFor(record: PresetRecord): Promise<PresetDetail> {
+    const registry = await this.ctx.agentPresets.list()
+    const registered = registry.find(preset => preset.id === record.id)
+    const diagnostic = registered?.broken
+      ?? this.registrationErrors.get(record.id)
+      ?? (this.disposers.has(record.id) ? undefined : 'preset registration is not installed')
+    const inUse = (await this.inUseIndex()).get(record.id) ?? emptyInUse()
+    const known = partitionToolIds(record.tools)
+    return {
+      id: record.id,
+      name: record.name,
+      ...(record.description === undefined ? {} : { description: record.description }),
+      identity: record.identity,
+      agentInstructions: record.agentInstructions,
+      promptRoot: record.promptRoot,
+      promptFiles: [...record.promptFiles],
+      ...(record.order === undefined ? {} : { order: record.order }),
+      tools: [...record.tools],
+      ...(record.toolFace === undefined ? {} : { toolFace: record.toolFace }),
+      createdAt: record.createdAt,
+      inUse: inUse.sessions.map(session => session.id),
+      inUseSessions: publicSessions(inUse.sessions),
+      ...(inUse.archived === 0 ? {} : { archivedInUse: inUse.archived }),
+      ...(known.unknown.length === 0 ? {} : { unknownTools: known.unknown }),
+      ...(diagnostic === undefined ? {} : { diagnostic }),
+    }
+  }
+
+  /**
+   * Replace the live registration of one owned preset, returning the old
+   * registration when the new one is refused.
+   * @param current - the stored record being replaced.
+   * @param next - the validated replacement record.
+   * @returns whether the old record had a live registration (and thus whether
+   * a later document-write failure should restore it).
+   */
+  private async replaceOwned(current: PresetRecord, next: PresetRecord): Promise<boolean> {
+    const pending = this.pending.get(current.id)
+    if (pending !== undefined) {
+      try {
+        await pending
+      } catch {
+        // Startup recorded that registration failure; the replacement can recover it.
+      }
+    }
+    const oldDispose = this.disposers.get(current.id)
+    if (oldDispose === undefined) {
+      const registry = await this.ctx.agentPresets.list()
+      if (registry.some(preset => preset.id === current.id)) {
+        throw new PresetManagerError(
+          'PRESET_UNREGISTERED',
+          `preset "${current.id}" has no live registration the manager can replace`,
+          { presetId: current.id, reason: this.registrationErrors.get(current.id) ?? 'not-installed' },
+        )
+      }
+      const dispose = await this.registerOwned(next)
+      this.disposers.set(next.id, dispose)
+      this.registrationErrors.delete(next.id)
+      return false
+    }
+    await this.release(current.id, oldDispose)
+    try {
+      const dispose = await this.registerOwned(next)
+      this.disposers.set(next.id, dispose)
+      this.registrationErrors.delete(next.id)
+    } catch (error: unknown) {
+      await this.restoreOwned(current, error)
+      throw error
+    }
+    return true
+  }
+
+  /**
+   * Mount a stored record again after a failed replacement, keeping the
+   * failure visible when even the old definition can no longer register.
+   * @param record - the record that was live before the failed operation.
+   * @param cause - the failure that triggered the restore.
+   * @throws PresetManagerError `PRESET_REGISTER_FAILED` when the restore itself fails.
+   */
+  private async restoreOwned(record: PresetRecord, cause: unknown): Promise<void> {
+    try {
+      const dispose = await this.registerOwned(record)
+      this.disposers.set(record.id, dispose)
+      this.registrationErrors.delete(record.id)
+    } catch (rollbackError: unknown) {
+      this.registrationErrors.set(record.id, describeError(rollbackError))
+      throw new PresetManagerError(
+        'PRESET_REGISTER_FAILED',
+        `preset "${record.id}" could not be restored after a failed update: ${describeError(rollbackError)}`,
+        {
+          presetId: record.id,
+          reason: `update failed (${describeError(cause)}); restore failed (${describeError(rollbackError)})`,
+        },
+      )
+    }
+  }
+
+  /**
+   * Undo the registration swap when the document write fails, then leave the
+   * original failure to the caller.
+   * @param current - the stored record still on disk.
+   * @param next - the replacement record whose registration is live.
+   * @param wasRegistered - whether the old record had a live registration.
+   * @param cause - the document write failure.
+   */
+  private async rollbackWriteFailure(
+    current: PresetRecord,
+    next: PresetRecord,
+    wasRegistered: boolean,
+    cause: unknown,
+  ): Promise<void> {
+    const dispose = this.disposers.get(next.id)
+    if (dispose !== undefined) {
+      try {
+        await dispose()
+        this.disposers.delete(next.id)
+      } catch (error: unknown) {
+        this.registrationErrors.set(next.id, describeError(error))
+        throw new PresetManagerError(
+          'PRESET_DISPOSE_FAILED',
+          `preset "${next.id}" registration could not be rolled back after a failed document write: ${describeError(error)}`,
+          { presetId: next.id, reason: `write failed (${describeError(cause)}); rollback failed (${describeError(error)})` },
+        )
+      }
+    }
+    if (wasRegistered) await this.restoreOwned(current, cause)
   }
 
   /**
@@ -666,20 +919,46 @@ export class PresetManager extends TypertRemoteService {
       )
     }
 
-    for (const record of await this.ctx.sessionQuery.listSessions()) {
-      if (live.has(record.header.id)) continue
+    const stored = (await this.ctx.sessionQuery.listSessions()).filter(record => !live.has(record.header.id))
+    const usages: (StoredSessionUsage | undefined)[] = new Array(stored.length)
+    const pending: { index: number; header: SessionHeader }[] = []
+    for (const [index, record] of stored.entries()) {
       const cached = projections.getProjectionsFromCache(record.header, ['agentPreset', 'title'])
-      const title = cached?.values.title
-      add(
-        await this.storedSessionPreset(record.header, cached?.values.agentPreset),
-        record.header.id,
-        typeof title === 'string' && title.length > 0 ? title : undefined,
-      )
+      const rawTitle = cached?.values.title
+      const title = typeof rawTitle === 'string' && rawTitle.length > 0 ? rawTitle : undefined
+      const cachedPreset = cached?.values.agentPreset
+      if (typeof cachedPreset === 'string') {
+        usages[index] = {
+          id: record.header.id,
+          preset: cachedPreset,
+          ...(title === undefined ? {} : { title }),
+          titleRead: false,
+        }
+      } else if (cachedPreset === null) {
+        usages[index] = {
+          id: record.header.id,
+          preset: undefined,
+          ...(title === undefined ? {} : { title }),
+          titleRead: false,
+        }
+      } else {
+        pending.push({ index, header: record.header })
+      }
+    }
+    await forEachBounded(pending, STORED_SESSION_READ_CONCURRENCY, async ({ index, header }) => {
+      usages[index] = await this.readStoredUsage(header)
+    })
+
+    const titleRead = new Set<string>()
+    for (const usage of usages) {
+      if (usage === undefined) continue
+      add(usage.preset, usage.id, usage.title)
+      if (usage.titleRead) titleRead.add(usage.id)
     }
 
     const visible = [...index.values()].flatMap(entry => entry.sessions)
     const missingTitles = [...new Set(visible
-      .filter(session => session.title === undefined)
+      .filter(session => session.title === undefined && !titleRead.has(session.id))
       .map(session => session.id))]
     if (missingTitles.length > 0) {
       try {
@@ -707,24 +986,29 @@ export class PresetManager extends TypertRemoteService {
   }
 
   /**
-   * Read the preset recorded by one stored Session.
+   * Read the recorded preset and title of one stored Session from its log.
    * @param header - the stored session header.
-   * @param cached - the cached preset projection value, when a cache row exists.
-   * @returns the recorded preset, or undefined when the session records none.
+   * @returns the recorded preset with the observed title, falling back to the
+   * header preset when the log cannot be observed.
    */
-  private async storedSessionPreset(header: SessionHeader, cached: unknown): Promise<string | undefined> {
-    if (typeof cached === 'string') return cached
-    if (cached === null) return undefined
+  private async readStoredUsage(header: SessionHeader): Promise<StoredSessionUsage> {
     try {
       using observation = await this.ctx.sessionQuery.observeSession(header.id)
-      const preset = observation.projections?.values.agentPreset
-      if (typeof preset === 'string') return preset
+      const values = observation.projections?.values
+      const rawPreset = values?.agentPreset
+      const rawTitle = values?.title
+      return {
+        id: header.id,
+        preset: typeof rawPreset === 'string' ? rawPreset : header.agentPreset,
+        ...(typeof rawTitle === 'string' && rawTitle.length > 0 ? { title: rawTitle } : {}),
+        titleRead: observation.projections !== undefined,
+      }
     } catch (error: unknown) {
       this.ctx.logger.warn(
         `flawless-ego: could not read the preset of stored session "${header.id}"; falling back to its header: ${describeError(error)}`,
       )
+      return { id: header.id, preset: header.agentPreset, titleRead: false }
     }
-    return header.agentPreset
   }
 
   /** The opened document; unreachable after `ready` resolves. */

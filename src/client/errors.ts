@@ -25,6 +25,8 @@ export const ERROR_KEYS: Readonly<Record<string, PresetManagerLocaleKey>> = {
   'presetManager/PRESET_NOT_MANAGED': 'errorNotManaged',
   'presetManager/PRESET_NOT_FOUND': 'errorNotManaged',
   'presetManager/PRESET_UNREGISTERED': 'errorNotManaged',
+  'presetManager/PRESET_ORDER_INVALID': 'errorOrder',
+  'presetManager/PRESET_UPDATE_INVALID': 'errorUpdate',
   'presetManager/PRESET_REGISTER_FAILED': 'errorRegister',
   'presetManager/PRESET_DISPOSE_FAILED': 'errorRegister',
   'presetManager/STATE_INVALID': 'errorState',

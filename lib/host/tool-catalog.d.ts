@@ -77,14 +77,14 @@ export declare function partitionToolIds(ids: readonly string[]): {
 /** Whether one composition row contributes a model-facing tool. */
 export declare function isToolModule(moduleName: string): boolean;
 /**
- * Map one preset's composition modules onto catalog ids.
+ * Map one preset's composition modules onto catalog ids. Modules outside the
+ * catalog (workflow, schedule, plugin-manager, terminals, and other deployment
+ * rows) are ignored rather than reported, so an existing-preset face never
+ * claims to be a partial copy of a composition this catalog does not manage.
  * @param modules - tool module specifiers in composition order.
- * @returns resolved ids in first-seen order, and modules this catalog cannot offer.
+ * @returns resolved ids in first-seen order.
  */
-export declare function toolIdsForModules(modules: readonly string[]): {
-    ids: string[];
-    missing: string[];
-};
+export declare function toolIdsForModules(modules: readonly string[]): string[];
 /**
  * Build the rows of one preset's tool group.
  * @param ids - resolved catalog ids.

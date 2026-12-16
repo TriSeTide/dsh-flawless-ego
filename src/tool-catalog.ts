@@ -68,7 +68,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
     module: '@deepseek-ai/dsh-tool-web',
     config: { fetch: true, searchTimeoutMs: 60000 },
   },
-  { id: 'tool-fs', module: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: false } },
+  { id: 'tool-fs', module: '@deepseek-ai/dsh-tool-fs' },
   {
     id: 'tool-fs-search',
     module: '@deepseek-ai/dsh-tool-fs-search',
@@ -99,6 +99,7 @@ export const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { id: 'tool-agent-team', module: '@deepseek-ai/dsh-tool-agent-team' },
   { id: 'tool-present', module: '@deepseek-ai/dsh-tool-present' },
   { id: 'tool-document', module: '@deepseek-ai/dsh-tool-document' },
+  { id: 'tool-cordis', module: '@deepseek-ai/dsh-tool-cordis' },
 ]
 
 /** One built-in face beside the default one. */
@@ -149,20 +150,20 @@ export function isToolModule(moduleName: string): boolean {
 }
 
 /**
- * Map one preset's composition modules onto catalog ids.
+ * Map one preset's composition modules onto catalog ids. Modules outside the
+ * catalog (workflow, schedule, plugin-manager, terminals, and other deployment
+ * rows) are ignored rather than reported, so an existing-preset face never
+ * claims to be a partial copy of a composition this catalog does not manage.
  * @param modules - tool module specifiers in composition order.
- * @returns resolved ids in first-seen order, and modules this catalog cannot offer.
+ * @returns resolved ids in first-seen order.
  */
-export function toolIdsForModules(modules: readonly string[]): { ids: string[]; missing: string[] } {
+export function toolIdsForModules(modules: readonly string[]): string[] {
   const ids: string[] = []
-  const missing: string[] = []
   for (const moduleName of modules) {
     const entry = TOOL_CATALOG.find(candidate => candidate.module === moduleName)
-    if (entry === undefined) {
-      if (!missing.includes(moduleName)) missing.push(moduleName)
-    } else if (!ids.includes(entry.id)) ids.push(entry.id)
+    if (entry !== undefined && !ids.includes(entry.id)) ids.push(entry.id)
   }
-  return { ids, missing }
+  return ids
 }
 
 /**

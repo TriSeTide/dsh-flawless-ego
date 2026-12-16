@@ -1,7 +1,7 @@
 /**
- * The Presets main panel: the manager list with its delete action, and the
- * navigation to the dedicated create page. Back from the create page returns
- * here; the list is re-read whenever it is shown.
+ * The Presets main panel: the manager list with its edit and delete actions,
+ * and the navigation to the create or edit page. Back returns here; the list
+ * is re-read whenever it is shown.
  *
  * @module @trisetide/flawless-ego/client/PresetManagerPage
  */
@@ -38,11 +38,12 @@ function sessionLabel(session: PresetInUseSession): string {
 
 /** One roster row with its ownership and live-use badges. */
 function PresetRow({
-  row, t, busy, onDelete,
+  row, t, busy, onEdit, onDelete,
 }: {
   readonly row: PresetSummary
   readonly t: PresetManagerPageProps['t']
   readonly busy: boolean
+  readonly onEdit: (row: PresetSummary) => void
   readonly onDelete: (row: PresetSummary) => void
 }): ReactNode {
   const sessions = row.inUseSessions ?? row.inUse.map(id => ({ id }))
@@ -58,6 +59,7 @@ function PresetRow({
         </span>
         <span className={css.badges}>
           <span className={css.badge}>{t(row.managed ? 'badgeManaged' : 'badgeBuiltin')}</span>
+          {row.managed ? null : <span className={css.badge}>{t('readOnlyLabel')}</span>}
           {inUse ? <span className={css.badgeInUse}>{t('badgeInUse')}</span> : null}
           {row.diagnostic === undefined ? null : <span className={css.badgeBroken}>{t('badgeBroken')}</span>}
         </span>
@@ -82,14 +84,24 @@ function PresetRow({
         <p className={css.failure}>{t('unknownToolsLabel', { tools: row.unknownTools.join(', ') })}</p>
       )}
       {row.managed ? (
-        <button
-          type="button"
-          className={css.danger}
-          disabled={!removable || busy}
-          onClick={() => { onDelete(row) }}
-        >
-          {busy ? t('deleting') : t('deleteAction')}
-        </button>
+        <span className={css.rowActions}>
+          <button
+            type="button"
+            className={css.secondary}
+            disabled={busy}
+            onClick={() => { onEdit(row) }}
+          >
+            {t('editAction')}
+          </button>
+          <button
+            type="button"
+            className={css.danger}
+            disabled={!removable || busy}
+            onClick={() => { onDelete(row) }}
+          >
+            {busy ? t('deleting') : t('deleteAction')}
+          </button>
+        </span>
       ) : null}
     </li>
   )
@@ -97,7 +109,7 @@ function PresetRow({
 
 /** Render the preset roster and navigate to the create page. */
 export function PresetManagerPage({ api, t }: PresetManagerPageProps): ReactNode {
-  const [view, setView] = useState<'list' | 'create'>('list')
+  const [view, setView] = useState<'list' | 'create' | { readonly editId: string }>('list')
   const [request, setRequest] = useState(0)
   const [roster, setRoster] = useState<RosterState>({ status: 'loading' })
   const [pendingId, setPendingId] = useState<string | undefined>(undefined)
@@ -135,14 +147,27 @@ export function PresetManagerPage({ api, t }: PresetManagerPageProps): ReactNode
     })
   }
 
-  if (view === 'create') {
+  const edit = (row: PresetSummary): void => {
+    setNotice(undefined)
+    setFailure(undefined)
+    setView({ editId: row.id })
+  }
+
+  if (view !== 'list') {
+    const editId = view === 'create' ? undefined : view.editId
     return (
       <PresetCreatePage
         api={api}
         t={t}
+        {...(editId === undefined ? {} : { editId })}
         onBack={() => { setView('list') }}
         onCreated={(row) => {
           setNotice(t('created', { name: row.name ?? row.id }))
+          setView('list')
+          setRequest(value => value + 1)
+        }}
+        onUpdated={(row) => {
+          setNotice(t('updated', { name: row.name ?? row.id }))
           setView('list')
           setRequest(value => value + 1)
         }}
@@ -188,7 +213,7 @@ export function PresetManagerPage({ api, t }: PresetManagerPageProps): ReactNode
           <h3 className={css.groupTitle}>{t('managedSection')}</h3>
           <ul className={css.rows}>
             {managed.map(row => (
-              <PresetRow key={row.id} row={row} t={t} busy={pendingId === row.id} onDelete={remove} />
+              <PresetRow key={row.id} row={row} t={t} busy={pendingId === row.id} onEdit={edit} onDelete={remove} />
             ))}
           </ul>
         </>
@@ -197,9 +222,10 @@ export function PresetManagerPage({ api, t }: PresetManagerPageProps): ReactNode
       {builtin.length === 0 ? null : (
         <>
           <h3 className={css.groupTitle}>{t('builtinSection')}</h3>
+          <p className={css.hint}>{t('builtinReadOnlyHint')}</p>
           <ul className={css.rows}>
             {builtin.map(row => (
-              <PresetRow key={row.id} row={row} t={t} busy={false} onDelete={remove} />
+              <PresetRow key={row.id} row={row} t={t} busy={false} onEdit={edit} onDelete={remove} />
             ))}
           </ul>
         </>

@@ -34,11 +34,12 @@ export interface ToolFace {
     readonly name: string;
     /** Tool ids this face switches on, in switch order. */
     readonly tools: readonly string[];
-    /** Composition modules this deployment cannot offer; present only when filtered. */
+    /** Custom-face tool ids this deployment cannot offer; present only when filtered. */
     readonly missing?: readonly string[];
     /**
-     * True when {@link missing} dropped at least one row, so applying the face
-     * yields fewer tools than the preset it came from.
+     * True when {@link missing} dropped at least one custom-face row, so applying
+     * the face yields fewer tools than the operator saved. Existing-preset faces
+     * are never partial: they carry only catalog tools this deployment offers.
      */
     readonly partial?: boolean;
 }
@@ -120,6 +121,69 @@ export interface PresetSummary {
     readonly tools?: readonly string[];
     /** Stored tool ids this build's catalog no longer offers; manager-owned rows only. */
     readonly unknownTools?: readonly string[];
+}
+/**
+ * Full editable record of one manager-owned preset, as the edit form
+ * prefills it.
+ */
+export interface PresetDetail {
+    /** Preset identity saved by sessions; immutable after creation. */
+    readonly id: string;
+    /** Display name. */
+    readonly name: string;
+    /** One sentence on what the preset is for. */
+    readonly description?: string;
+    /** One sentence telling the model what this preset is. */
+    readonly identity: string;
+    /** Whether workspace AGENTS.md files are injected. */
+    readonly agentInstructions: boolean;
+    /** Absolute directory holding the prompt files. */
+    readonly promptRoot: string;
+    /** Ordered, root-relative prompt files. */
+    readonly promptFiles: readonly string[];
+    /** Roster position, when set. */
+    readonly order?: number;
+    /** Catalog tool ids the preset switches on. */
+    readonly tools: readonly string[];
+    /** Face the tool ids came from, when one is recorded. */
+    readonly toolFace?: ToolFaceRef;
+    /** ISO timestamp the record was created; immutable. */
+    readonly createdAt: string;
+    /** Non-archived session ids that record this preset. */
+    readonly inUse: readonly string[];
+    /** The same sessions with recorded titles for display. */
+    readonly inUseSessions?: readonly PresetInUseSession[];
+    /** Number of archived sessions that still record this preset. */
+    readonly archivedInUse?: number;
+    /** Stored tool ids this build's catalog no longer offers. */
+    readonly unknownTools?: readonly string[];
+    /** Why the definition cannot compose a session, when it cannot. */
+    readonly diagnostic?: string;
+}
+/**
+ * Fields one edit may change on a manager-owned preset. Absent fields keep
+ * their stored value; `null` clears an optional field. Identity, creation time,
+ * and document position are never part of an update.
+ */
+export interface PresetUpdate {
+    /** Display name; must not be blank. */
+    readonly name?: string;
+    /** One-sentence description; `null` or blank clears it. */
+    readonly description?: string | null;
+    /** Injected preset identity; must not be blank. */
+    readonly identity?: string;
+    /** Whether workspace AGENTS.md files are injected. */
+    readonly agentInstructions?: boolean;
+    /** Absolute directory holding the prompt files. */
+    readonly promptRoot?: string;
+    /** Ordered, root-relative prompt files. */
+    readonly promptFiles?: readonly string[];
+    /** Roster position; `null` clears it. */
+    readonly order?: number | null;
+    /** Catalog tool ids the preset switches on. */
+    readonly tools?: readonly string[];
+    /** Face provenance; `null` clears it. */
+    readonly toolFace?: ToolFaceRef | null;
 }
 /** What the create page submits to add one custom face. */
 export interface CustomToolFaceInput {

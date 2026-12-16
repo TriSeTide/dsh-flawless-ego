@@ -4,7 +4,7 @@
 
 ## What this plugin is
 
-A standalone DSH plugin that manages Agent presets. It registers "prompt files + identity + tool group + fixed compaction group" as selectable presets, and adds a Web management panel plus two model tools to create, inspect, and delete them. You can configure everything in the GUI, or let a model manage presets at runtime with `preset_list` / `preset_create` — no hand-written YAML and no custom scripts.
+A standalone DSH plugin that manages Agent presets. It registers "prompt files + identity + tool group + fixed compaction group" as selectable presets, and adds a Web management panel plus two model tools to create, edit, inspect, and delete them. You can configure everything in the GUI, or let a model manage presets at runtime with `preset_list` / `preset_create` — no hand-written YAML and no custom scripts.
 
 ## Use cases
 
@@ -21,6 +21,7 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 - **Errors are rejected before saving**: ids must match `[a-z0-9-]+`; the prompt root must be an absolute existing directory; files must be regular files inside that root after symlink resolution, with at least one non-blank. Violations return a stable error code and leave no partial record.
 - **Tool availability is prechecked**: the plugin registers a one-shot probe per catalog tool and reads the registry diagnostic. Unavailable tools are disabled in the UI with their reason, and `preset_create` refuses early with `TOOL_UNAVAILABLE` instead of failing later at runtime.
 - **Deletion is protected**: a preset recorded by any session (including offline stored and archived sessions) is refused with `PRESET_IN_USE` and the session ids, so a session never becomes unresumable.
+- **Edits are in place and reversible**: editing a manager-owned preset preserves its identity, creation time, document position, and omitted fields. The new registration is installed before the atomic document write, and either failure restores the old definition and document. Built-in (bundle/profile-declared) presets stay read-only.
 - **Atomic, versioned persistence**: `presets.json` is written through a temporary file plus one rename, and the document carries a version. A version 1 document is read directly and upgraded on the next write, so no record is lost.
 - **Changes are observable**: prompt files are compared per file with SHA-256; a change injects one structured notice and replaces the previous one in place, so notices never accumulate.
 - **Single-package delivery**: the Host service, Web panel, and model tools ship in one package; without the `tools` service only the model tools are absent — the panel and Host service still work.
@@ -30,16 +31,18 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 ### Preset management
 
 - Lists the merged roster: `managed`, `inUse` (with session titles), tool count, and activation diagnostic.
+- Usage scans read offline session logs on demand: with no cold projection cache they observe at most 6 sessions concurrently, keep roster and session order, and reuse the observed title instead of serially reading and rescanning every log.
 - Create: validate → register → persist; a failed registration rolls back and writes no document.
+- Read and edit: `read` returns the complete managed record to prefill the form; `update` changes only submitted fields, clears optional ones with `null`, and skips re-registration and disk writes for an empty update.
 - Delete: only presets owned by this plugin and recorded by no session; `force` only clears a document entry whose registration is gone.
 - Metadata: `id`, `name`, `description`, `identity`, `order`.
 - Fixed composition: optional `agent-instructions`, `prompt-files`, `time-context`, the recorded tool group, and a `compaction` group.
 
 ### Tool group and tool faces
 
-- A closed 14-entry catalog: `tool-web`, `tool-fs`, `tool-fs-search`, `tool-bash` (POSIX only), `tool-pwsh` (Windows only), `tool-todo`, `tool-ask-user`, `tool-skill`, `tool-jobs`, `tool-goal`, `tool-subagent`, `tool-agent-team`, `tool-present`, `tool-document`.
-- Catalog entries carry fixed configuration and platform gates, so a saved tool id always means the module and configuration the page showed.
-- Built-in faces: default `tool-web`, plus `none`, `search`, `search-files`, and `full`; existing faces are derived from registered presets.
+- A closed 15-entry catalog: `tool-web`, `tool-fs`, `tool-fs-search`, `tool-bash` (POSIX only), `tool-pwsh` (Windows only), `tool-todo`, `tool-ask-user`, `tool-skill`, `tool-jobs`, `tool-goal`, `tool-subagent`, `tool-agent-team`, `tool-present`, `tool-cordis`, `tool-document`.
+- Catalog entries carry fixed modules and required configuration; `tool-fs` no longer overrides `applyPatch`, so it follows the DSH default (`edit` defaults to true and `applyPatch` defaults to `edit`, keeping `apply_patch` enabled). `tool-cordis` uses the built-in `@deepseek-ai/dsh-tool-cordis` module, matching DSH's shipped Web presets.
+- Built-in faces: default `tool-web`, plus `none`, `search`, `search-files`, and `full`; existing faces are derived from registered presets using only catalog tools available in this deployment, never marked `partial` and never emitted empty for modules outside the catalog.
 - Custom faces: saved as `custom-<hex>` and deletable; built-in faces are read-only.
 - Choosing a face rewrites every switch; adjusting a single switch clears the face reference and saves the operator's own set.
 
@@ -63,12 +66,13 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 
 - A left-sidebar entry `sidebar.panellist` (id `presets`, order 30) opens the `presets` main panel.
 - The list page shows the merged roster with `managed` / `in use` / diagnostic badges and the tool count; delete is disabled for built-in and in-use presets.
+- Manager-owned rows expose an Edit action: it reads the full record, prefills the same form with a read-only id, and saves in place before returning to the list; built-in (non-managed) rows show neither Edit nor Delete.
 - The create page holds metadata, prompt-root selection, ordered file selection, tool switches, and tool-face selection; "New preset" opens it with a visible Back action, and the list is re-read when shown again.
 - Custom faces can be named and saved; only a selected custom face shows a delete action.
 
 ### Host service
 
-`ctx.presetManager` (namespace `presetManager`) exposes `list`, `listToolFaces`, `createToolFace`, `deleteToolFace`, `create`, `delete`, and `listPromptCandidates`. Refusals cross the wire as `presetManager/<CODE>`, for example `PRESET_ID_INVALID`, `PRESET_ID_EXISTS`, `PRESET_IN_USE`, `PROMPT_ROOT_MISSING`, `PROMPT_FILE_INVALID`, `PROMPT_FILES_EMPTY`, `TOOL_UNAVAILABLE`, `TOOL_FACE_NOT_FOUND`, `STATE_INVALID`, `STATE_WRITE_FAILED`.
+`ctx.presetManager` (namespace `presetManager`) exposes `list`, `listToolFaces`, `createToolFace`, `deleteToolFace`, `create`, `read`, `update`, `delete`, and `listPromptCandidates`. Refusals cross the wire as `presetManager/<CODE>`, for example `PRESET_ID_INVALID`, `PRESET_ID_EXISTS`, `PRESET_IN_USE`, `PRESET_NOT_MANAGED`, `PRESET_NOT_FOUND`, `PRESET_UPDATE_INVALID`, `PROMPT_ROOT_MISSING`, `PROMPT_FILE_INVALID`, `PROMPT_FILES_EMPTY`, `TOOL_UNAVAILABLE`, `TOOL_FACE_NOT_FOUND`, `STATE_INVALID`, `STATE_WRITE_FAILED`.
 
 ## Requirements
 
@@ -132,8 +136,9 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 2. Click "New preset", fill `id`/`name`/`identity`, and pick the prompt root and ordered files.
 3. Select tools, or choose a tool face and optionally save the adjusted switches as a custom face.
 4. Save and verify in the list; the model can double-check with `preset_list` or create programmatically with `preset_create`.
-5. Delete only managed presets that no session has recorded; an in-use preset is refused with its session ids.
-6. A preset affects sessions started afterward; existing sessions keep their recorded preset, and creating one never switches the current session.
+5. To edit a manager-owned preset, click Edit on its row, adjust name, description, identity, prompts, order, or tool face, and save; its id stays unchanged. Built-in presets are read-only.
+6. Delete only managed presets that no session has recorded; an in-use preset is refused with its session ids.
+7. A preset affects sessions started afterward; existing sessions keep their recorded preset, and creating or editing one never switches the current session.
 
 ## Data and permissions
 
@@ -154,6 +159,7 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 - The approval authorizes a direct write by the Host service; the tool runs no sandboxed command, so it is a permission decision, not a mode applied to a child process.
 - Without the `sandboxPolicy` service it fails closed with `SANDBOX_POLICY_UNAVAILABLE`; a narrower session with no approval channel fails with `SANDBOX_ESCALATION_UNAVAILABLE`.
 - Delete policy: a preset recorded by any session (including offline stored and archived sessions) is refused with `PRESET_IN_USE`; `force` only clears an entry whose registration is gone and never overrides the in-use check.
+- Edit policy: only presets recorded in this plugin's document are editable; built-in presets declared by bundles or profiles (`standard`, `chat`, `ptc`, `minimal`, …) refuse detail reads and writes with `PRESET_NOT_MANAGED`. Editing never changes `id`, `createdAt`, or document position; prompt files are re-read and validated only when the prompt root or file list changes, so name, identity, order, and tools can still change while the prompt directory is temporarily unavailable. A failed write or registration restores the previous definition and document.
 - Deleting a preset never deletes prompt files or custom tool faces; `prompt-files` only reads prompt files.
 
 ## Development
@@ -162,7 +168,7 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 cd flawless-ego
 pnpm install          # installs @deepseek-ai/dsh-* 0.3.0-rc.2 from npm
 pnpm run typecheck    # tsc --noEmit
-pnpm test             # vitest, 84 specs
+pnpm test             # vitest, 96 specs
 pnpm run build        # emits lib/host/
 pnpm run bundle       # emits lib/client.js for the Web shell
 ```

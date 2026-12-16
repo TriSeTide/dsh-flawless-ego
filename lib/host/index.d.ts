@@ -19,7 +19,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
-import type { CustomToolFaceInput, ToolFace, ToolFaceCatalog, DeletePresetOptions, PresetDraft, PresetSummary, PromptCandidate, PromptPreview } from './types.ts';
+import type { CustomToolFaceInput, ToolFace, ToolFaceCatalog, DeletePresetOptions, PresetDetail, PresetDraft, PresetSummary, PresetUpdate, PromptCandidate, PromptPreview } from './types.ts';
 import { type PresetErrorCode } from './errors.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
@@ -84,6 +84,25 @@ export declare class PresetManager extends TypertRemoteService {
      */
     create(draft: PresetDraft): Promise<PresetSummary>;
     /**
+     * Read one manager-owned preset as its edit form prefills it. Bundle- and
+     * profile-declared presets stay outside the manager's write surface and are
+     * refused here, just like a delete or update of them.
+     * @param id - preset identity.
+     * @returns the full stored record, usage, and registration diagnostic.
+     */
+    read(id: string): Promise<PresetDetail>;
+    /**
+     * Edit one manager-owned preset in place. Identity, creation time, and
+     * document position are preserved; fields the update omits keep their stored
+     * value. The replacement definition is registered before the document is
+     * rewritten, and either step rolls back to the old definition when the other
+     * fails, so the roster and the document never intentionally diverge.
+     * @param id - preset identity.
+     * @param update - present fields to change.
+     * @returns the updated roster row.
+     */
+    update(id: string, update: PresetUpdate): Promise<PresetSummary>;
+    /**
      * Remove one manager-owned preset. A preset any session records is always
      * refused: its roster entry is what that session resumes on, whether the
      * session is live now or stored and offline. Custom tool faces are
@@ -108,9 +127,43 @@ export declare class PresetManager extends TypertRemoteService {
     /**
      * Build the faces that come from registered presets.
      * @param available - tool ids this deployment can compose.
-     * @returns one face per preset with a tool row, filtered to available tools.
+     * @returns one face per preset with at least one catalog tool, filtered to
+     * available tools. Composition rows outside the catalog are ignored, so these
+     * faces never claim to be partial copies of an unmanaged preset.
      */
     private existingPresetFaces;
+    /**
+     * Full editable view of one manager-owned record.
+     * @param record - stored manager-owned preset.
+     * @returns its fields, recorded usage, and current registration diagnostic.
+     */
+    private detailFor;
+    /**
+     * Replace the live registration of one owned preset, returning the old
+     * registration when the new one is refused.
+     * @param current - the stored record being replaced.
+     * @param next - the validated replacement record.
+     * @returns whether the old record had a live registration (and thus whether
+     * a later document-write failure should restore it).
+     */
+    private replaceOwned;
+    /**
+     * Mount a stored record again after a failed replacement, keeping the
+     * failure visible when even the old definition can no longer register.
+     * @param record - the record that was live before the failed operation.
+     * @param cause - the failure that triggered the restore.
+     * @throws PresetManagerError `PRESET_REGISTER_FAILED` when the restore itself fails.
+     */
+    private restoreOwned;
+    /**
+     * Undo the registration swap when the document write fails, then leave the
+     * original failure to the caller.
+     * @param current - the stored record still on disk.
+     * @param next - the replacement record whose registration is live.
+     * @param wasRegistered - whether the old record had a live registration.
+     * @param cause - the document write failure.
+     */
+    private rollbackWriteFailure;
     /**
      * Whether a face id belongs to a family the manager never deletes.
      * @param id - face id that no custom face carries.
@@ -164,12 +217,12 @@ export declare class PresetManager extends TypertRemoteService {
      */
     private inUseIndex;
     /**
-     * Read the preset recorded by one stored Session.
+     * Read the recorded preset and title of one stored Session from its log.
      * @param header - the stored session header.
-     * @param cached - the cached preset projection value, when a cache row exists.
-     * @returns the recorded preset, or undefined when the session records none.
+     * @returns the recorded preset with the observed title, falling back to the
+     * header preset when the log cannot be observed.
      */
-    private storedSessionPreset;
+    private readStoredUsage;
     /** The opened document; unreachable after `ready` resolves. */
     private requireStore;
     /** Dispose every registration this plugin made, including pending startup work. */

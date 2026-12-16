@@ -368,6 +368,23 @@ export class PresetDocumentStore {
   }
 
   /**
+   * Replace one stored record in place and persist the whole document. The
+   * record keeps its position in creation order and its identity; replacing an
+   * id the store does not own is refused.
+   * @param record - the updated manager-owned preset.
+   * @returns after the document is durable.
+   * @throws PresetManagerError `PRESET_NOT_FOUND` when the store has no record with that id.
+   */
+  async update(record: PresetRecord): Promise<void> {
+    if (!this.records.some(candidate => candidate.id === record.id)) {
+      throw new PresetManagerError('PRESET_NOT_FOUND', `no managed preset "${record.id}" exists`, {
+        presetId: record.id,
+      })
+    }
+    await this.commit(this.records.map(candidate => candidate.id === record.id ? record : candidate), this.faces)
+  }
+
+  /**
    * Drop one record and persist the whole document. Tool faces are independent
    * of presets, so they survive this write.
    * @param id - preset identity.

@@ -36,6 +36,13 @@ export declare function resolvePromptRoot(root: string): Promise<string>;
  * @returns the normalized relative path.
  */
 export declare function normalizePromptPath(value: string): string;
+/**
+ * Validate a roster order.
+ * @param value - submitted order.
+ * @returns the finite number unchanged.
+ * @throws PresetManagerError `PRESET_ORDER_INVALID` for a non-number or non-finite value.
+ */
+export declare function assertPresetOrder(value: unknown): number;
 /** One validated prompt file. */
 export interface ValidatedPromptFile {
     /** Canonical root-relative path with `/` separators. */
@@ -83,6 +90,25 @@ export declare function assertToolFace(value: PresetDraft['toolFace'], customFac
  * @throws PresetManagerError for every draft rule the manager enforces.
  */
 export declare function normalizeDraft(draft: PresetDraft, customFaceIds?: readonly string[]): Promise<PresetRecord>;
+/**
+ * Validate an edit to one manager-owned preset and apply only the present
+ * fields to a copy of its record. Identity, creation time, and document order
+ * are preserved unconditionally; an absent field keeps its stored value and
+ * `null` clears an optional one.
+ *
+ * Prompt files are read only when the root or the ordered file list changes,
+ * so an operator can rename a preset whose prompt directory is temporarily
+ * unavailable without the update rewriting or revalidating its file references.
+ * @param value - submitted update object from the Host wire.
+ * @param current - the stored manager-owned record being edited.
+ * @param customFaceIds - ids of the custom faces the document holds.
+ * @returns the next record and whether any persisted field differs.
+ * @throws PresetManagerError for malformed fields, immutable fields, unknown tools, or unusable prompt selections.
+ */
+export declare function normalizeUpdate(value: unknown, current: PresetRecord, customFaceIds?: readonly string[]): Promise<{
+    readonly record: PresetRecord;
+    readonly changed: boolean;
+}>;
 /**
  * List the Markdown files directly inside a prompt root.
  * @param root - submitted directory.

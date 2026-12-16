@@ -108,6 +108,15 @@ export declare class PresetDocumentStore {
      */
     add(record: PresetRecord): Promise<void>;
     /**
+     * Replace one stored record in place and persist the whole document. The
+     * record keeps its position in creation order and its identity; replacing an
+     * id the store does not own is refused.
+     * @param record - the updated manager-owned preset.
+     * @returns after the document is durable.
+     * @throws PresetManagerError `PRESET_NOT_FOUND` when the store has no record with that id.
+     */
+    update(record: PresetRecord): Promise<void>;
+    /**
      * Drop one record and persist the whole document. Tool faces are independent
      * of presets, so they survive this write.
      * @param id - preset identity.

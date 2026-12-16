@@ -18,6 +18,8 @@ export type PresetErrorCode =
  | 'PRESET_NOT_FOUND'
 /** The preset belongs to a bundle or profile declaration. */
  | 'PRESET_NOT_MANAGED'
+/** The update payload is malformed or tries to change an immutable field. */
+ | 'PRESET_UPDATE_INVALID'
 /** A live or stored session records the preset. */
  | 'PRESET_IN_USE'
 /** The manager entry exists but its registration is gone. */
@@ -38,6 +40,8 @@ export type PresetErrorCode =
  | 'PROMPT_FILE_EMPTY'
 /** No prompt file was submitted. */
  | 'PROMPT_FILES_EMPTY'
+/** A submitted roster order is not a finite number. */
+ | 'PRESET_ORDER_INVALID'
 /** A submitted tool id is not in the catalog this build composes. */
  | 'TOOL_UNKNOWN'
 /** A tool face names no tool, or its id or kind is malformed. */

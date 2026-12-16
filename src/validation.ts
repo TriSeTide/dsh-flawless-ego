@@ -10,7 +10,7 @@
 import { readFile, readdir, realpath, stat } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { PresetDraft, PromptCandidate, ToolFaceKind } from './types.ts'
+import type { PresetDraft, PresetUpdate, PromptCandidate, ToolFaceKind } from './types.ts'
 import type { PresetRecord } from './document.ts'
 import { PresetManagerError, describeError } from './errors.ts'
 import { DEFAULT_TOOL_IDS, partitionToolIds } from './tool-catalog.ts'
@@ -94,6 +94,19 @@ export async function resolvePromptRoot(root: string): Promise<string> {
  */
 export function normalizePromptPath(value: string): string {
   return value.replaceAll('\\', '/').replace(/^\.\/+/, '')
+}
+
+/**
+ * Validate a roster order.
+ * @param value - submitted order.
+ * @returns the finite number unchanged.
+ * @throws PresetManagerError `PRESET_ORDER_INVALID` for a non-number or non-finite value.
+ */
+export function assertPresetOrder(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new PresetManagerError('PRESET_ORDER_INVALID', 'preset order must be a finite number', { reason: 'invalid-order' })
+  }
+  return value
 }
 
 /**
@@ -268,23 +281,7 @@ export async function normalizeDraft(
   if (draft.promptFiles.length === 0) {
     throw new PresetManagerError('PROMPT_FILES_EMPTY', 'a preset needs at least one prompt file', { presetId: id })
   }
-  const realRoot = await resolvePromptRoot(draft.promptRoot)
-  const files: string[] = []
-  let nonEmpty = 0
-  for (const submitted of draft.promptFiles) {
-    const path = normalizePromptPath(submitted)
-    if (files.includes(path)) {
-      throw new PresetManagerError('PROMPT_FILE_INVALID', `prompt file ${path} is listed twice`, {
-        presetId: id, path, reason: 'duplicate',
-      })
-    }
-    const file = await validatePromptFile(realRoot, path)
-    if (file.text.trim() !== '') nonEmpty += 1
-    files.push(path)
-  }
-  if (nonEmpty === 0) {
-    throw new PresetManagerError('PROMPT_FILE_EMPTY', 'every configured prompt file is blank', { presetId: id })
-  }
+  const { promptRoot, promptFiles: files } = await validatePromptSelection(draft.promptRoot, draft.promptFiles, id)
   const description = draft.description?.trim()
   const identity = draft.identity.trim()
   if (identity === '') {
@@ -292,20 +289,226 @@ export async function normalizeDraft(
   }
   const tools = assertToolIds(draft.tools)
   const toolFace = assertToolFace(draft.toolFace, customFaceIds)
+  const order = draft.order === undefined ? undefined : assertPresetOrder(draft.order)
   const record: PresetRecord = {
     id,
     name,
     identity,
     agentInstructions: draft.agentInstructions === true,
-    promptRoot: realRoot,
+    promptRoot,
     promptFiles: files,
     tools,
     createdAt: new Date().toISOString(),
     ...(description === undefined || description === '' ? {} : { description }),
-    ...(draft.order === undefined ? {} : { order: draft.order }),
+    ...(order === undefined ? {} : { order }),
     ...(toolFace === undefined ? {} : { toolFace }),
   }
   return record
+}
+
+/**
+ * Validate an ordered prompt-file selection against its root and confirm at
+ * least one configured file has a non-blank body.
+ * @param promptRoot - submitted absolute root.
+ * @param submitted - submitted or stored root-relative files.
+ * @param presetId - preset the files belong to, when known.
+ * @returns the canonical root and normalized files in order.
+ */
+async function validatePromptSelection(
+  promptRoot: string,
+  submitted: readonly string[],
+  presetId?: string,
+): Promise<{ readonly promptRoot: string; readonly promptFiles: string[] }> {
+  const realRoot = await resolvePromptRoot(promptRoot)
+  const files: string[] = []
+  let nonEmpty = 0
+  for (const item of submitted) {
+    const path = normalizePromptPath(item)
+    if (files.includes(path)) {
+      throw new PresetManagerError('PROMPT_FILE_INVALID', `prompt file ${path} is listed twice`, {
+        ...(presetId === undefined ? {} : { presetId }), path, reason: 'duplicate',
+      })
+    }
+    const file = await validatePromptFile(realRoot, path)
+    if (file.text.trim() !== '') nonEmpty += 1
+    files.push(path)
+  }
+  if (nonEmpty === 0) {
+    throw new PresetManagerError('PROMPT_FILE_EMPTY', 'every configured prompt file is blank', {
+      ...(presetId === undefined ? {} : { presetId }),
+    })
+  }
+  return { promptRoot: realRoot, promptFiles: files }
+}
+
+/** Fields one edit may change; identity and creation time are deliberately absent. */
+const UPDATE_FIELDS = new Set([
+  'name', 'description', 'identity', 'agentInstructions', 'promptRoot',
+  'promptFiles', 'order', 'tools', 'toolFace',
+])
+
+function invalidUpdate(reason: string, message: string, presetId: string): PresetManagerError {
+  return new PresetManagerError('PRESET_UPDATE_INVALID', message, { presetId, reason })
+}
+
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function sameFace(left: PresetUpdate['toolFace'] | PresetRecord['toolFace'], right: PresetRecord['toolFace']): boolean {
+  return left?.kind === right?.kind && left?.id === right?.id
+}
+
+/**
+ * Validate an edit to one manager-owned preset and apply only the present
+ * fields to a copy of its record. Identity, creation time, and document order
+ * are preserved unconditionally; an absent field keeps its stored value and
+ * `null` clears an optional one.
+ *
+ * Prompt files are read only when the root or the ordered file list changes,
+ * so an operator can rename a preset whose prompt directory is temporarily
+ * unavailable without the update rewriting or revalidating its file references.
+ * @param value - submitted update object from the Host wire.
+ * @param current - the stored manager-owned record being edited.
+ * @param customFaceIds - ids of the custom faces the document holds.
+ * @returns the next record and whether any persisted field differs.
+ * @throws PresetManagerError for malformed fields, immutable fields, unknown tools, or unusable prompt selections.
+ */
+export async function normalizeUpdate(
+  value: unknown,
+  current: PresetRecord,
+  customFaceIds: readonly string[] = [],
+): Promise<{ readonly record: PresetRecord; readonly changed: boolean }> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw invalidUpdate('not-an-object', 'the preset update must be an object', current.id)
+  }
+  const raw = value as Record<string, unknown>
+  for (const key of Object.keys(raw)) {
+    if (key === 'id' || key === 'createdAt') {
+      throw invalidUpdate(`immutable-${key}`, `preset ${key} cannot be changed`, current.id)
+    }
+    if (!UPDATE_FIELDS.has(key)) {
+      throw invalidUpdate('unknown-field', `unknown preset update field ${JSON.stringify(key)}`, current.id)
+    }
+  }
+
+  let name = current.name
+  if (raw['name'] !== undefined) {
+    if (typeof raw['name'] !== 'string') throw invalidUpdate('invalid-name', 'preset name must be a string', current.id)
+    name = assertPresetName(raw['name'])
+  }
+
+  let description = current.description
+  if (raw['description'] !== undefined) {
+    if (raw['description'] !== null && typeof raw['description'] !== 'string') {
+      throw invalidUpdate('invalid-description', 'preset description must be a string or null', current.id)
+    }
+    const trimmed = typeof raw['description'] === 'string' ? raw['description'].trim() : ''
+    description = trimmed === '' ? undefined : trimmed
+  }
+
+  let identity = current.identity
+  if (raw['identity'] !== undefined) {
+    if (typeof raw['identity'] !== 'string') {
+      throw invalidUpdate('invalid-identity', 'preset identity must be a string', current.id)
+    }
+    identity = raw['identity'].trim()
+    if (identity === '') {
+      throw new PresetManagerError('PRESET_IDENTITY_INVALID', 'preset identity must not be blank', { presetId: current.id })
+    }
+  }
+
+  let agentInstructions = current.agentInstructions
+  if (raw['agentInstructions'] !== undefined) {
+    if (typeof raw['agentInstructions'] !== 'boolean') {
+      throw invalidUpdate('invalid-agent-instructions', 'agentInstructions must be a boolean', current.id)
+    }
+    agentInstructions = raw['agentInstructions']
+  }
+
+  let order = current.order
+  if (raw['order'] !== undefined) {
+    if (raw['order'] === null) order = undefined
+    else order = assertPresetOrder(raw['order'])
+  }
+
+  let tools = current.tools
+  if (raw['tools'] !== undefined) {
+    if (!Array.isArray(raw['tools'])) {
+      throw invalidUpdate('invalid-tools', 'preset tools must be an array', current.id)
+    }
+    tools = assertToolIds(raw['tools'])
+  }
+
+  let toolFace = current.toolFace
+  if (raw['toolFace'] !== undefined) {
+    if (raw['toolFace'] === null) toolFace = undefined
+    else {
+      if (typeof raw['toolFace'] !== 'object' || Array.isArray(raw['toolFace'])) {
+        throw invalidUpdate('invalid-tool-face', 'the tool face reference must be an object or null', current.id)
+      }
+      toolFace = assertToolFace(raw['toolFace'] as PresetDraft['toolFace'], customFaceIds)
+    }
+  }
+
+  let rootSubmitted: string | undefined
+  if (raw['promptRoot'] !== undefined) {
+    if (typeof raw['promptRoot'] !== 'string') {
+      throw invalidUpdate('invalid-prompt-root', 'the prompt root must be a string', current.id)
+    }
+    rootSubmitted = raw['promptRoot']
+  }
+  let filesSubmitted: string[] | undefined
+  if (raw['promptFiles'] !== undefined) {
+    if (!Array.isArray(raw['promptFiles'])) {
+      throw invalidUpdate('invalid-prompt-files', 'prompt files must be an array', current.id)
+    }
+    filesSubmitted = []
+    for (const item of raw['promptFiles']) {
+      if (typeof item !== 'string') {
+        throw invalidUpdate('invalid-prompt-files', 'every prompt file must be a string', current.id)
+      }
+      filesSubmitted.push(normalizePromptPath(item))
+    }
+  }
+
+  const rootChanged = rootSubmitted !== undefined && rootSubmitted !== current.promptRoot
+  const filesChanged = filesSubmitted !== undefined && !sameStrings(filesSubmitted, current.promptFiles)
+  let promptRoot = current.promptRoot
+  let promptFiles: readonly string[] = current.promptFiles
+  if (rootChanged || filesChanged) {
+    const selection = await validatePromptSelection(
+      rootChanged ? rootSubmitted as string : current.promptRoot,
+      filesChanged ? filesSubmitted as readonly string[] : current.promptFiles,
+      current.id,
+    )
+    promptRoot = selection.promptRoot
+    promptFiles = selection.promptFiles
+  }
+
+  const record: PresetRecord = {
+    id: current.id,
+    name,
+    identity,
+    agentInstructions,
+    promptRoot,
+    promptFiles,
+    tools,
+    createdAt: current.createdAt,
+    ...(description === undefined ? {} : { description }),
+    ...(order === undefined ? {} : { order }),
+    ...(toolFace === undefined ? {} : { toolFace }),
+  }
+  const changed = record.name !== current.name
+    || record.description !== current.description
+    || record.identity !== current.identity
+    || record.agentInstructions !== current.agentInstructions
+    || record.promptRoot !== current.promptRoot
+    || !sameStrings(record.promptFiles, current.promptFiles)
+    || record.order !== current.order
+    || !sameStrings(record.tools, current.tools)
+    || !sameFace(record.toolFace, current.toolFace)
+  return { record, changed }
 }
 
 /**

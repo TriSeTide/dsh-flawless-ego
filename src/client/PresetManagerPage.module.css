@@ -218,6 +218,17 @@
   gap: 10px;
 }
 
+.rowActions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rowActions .danger {
+  align-self: center;
+}
+
 .fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

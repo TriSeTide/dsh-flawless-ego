@@ -51,6 +51,8 @@ class FakePresets {
   registrations = 0
   /** Make `register` reject, as a refused definition does. */
   failRegister = false
+  /** Make only the next `register` reject, so a rollback can succeed. */
+  failNextRegister = false
 
   private pendingLine(definition: PresetDefinition): string | undefined {
     for (const row of flatRows(definition.plugins)) {
@@ -98,6 +100,10 @@ class FakePresets {
 
   async register(definition: PresetDefinition): Promise<() => Promise<void>> {
     if (this.failRegister) throw new Error('definition refused')
+    if (this.failNextRegister) {
+      this.failNextRegister = false
+      throw new Error('definition refused')
+    }
     if (this.definitions.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
     const problem = entryListProblem(definition.plugins)
     if (problem !== undefined) throw new Error(problem)
@@ -125,6 +131,12 @@ class FakeSessionUsage {
   readonly cachedPresetBySession = new Map<string, string>()
   readonly titleBySession = new Map<string, string>()
   readonly archivedSessionIds: string[] = []
+  readonly observeAttempts: string[] = []
+  readonly observeFailures = new Set<string>()
+  readonly titleReads: string[] = []
+  observeDelayMs = 0
+  activeObserves = 0
+  maxActiveObserves = 0
 
   constructor(private readonly presets?: FakePresets) {}
 
@@ -134,14 +146,35 @@ class FakeSessionUsage {
 
   /** One observation whose projection value is the preset fake log lookup answers. */
   async observeSession(sessionId: string): Promise<{
-    projections: { values: { agentPreset: string | null } }
+    projections: { values: { agentPreset: string | null; title?: string } }
     [Symbol.dispose](): void
   }> {
-    const record = this.records.find(candidate => candidate.header.id === sessionId)
-    if (record === undefined) throw new Error(`session ${sessionId} not found`)
-    return {
-      projections: { values: { agentPreset: this.presets?.presetBySession.get(sessionId) ?? null } },
-      [Symbol.dispose]() {},
+    this.observeAttempts.push(sessionId)
+    this.activeObserves += 1
+    this.maxActiveObserves = Math.max(this.maxActiveObserves, this.activeObserves)
+    try {
+      if (this.observeDelayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, this.observeDelayMs))
+      }
+      if (this.observeFailures.has(sessionId)) throw new Error(`observation failed for ${sessionId}`)
+      const record = this.records.find(candidate => candidate.header.id === sessionId)
+      if (record === undefined) throw new Error(`session ${sessionId} not found`)
+      const title = this.titleBySession.get(sessionId)
+      return {
+        projections: {
+          values: {
+            agentPreset: this.presets?.presetBySession.get(sessionId) ?? null,
+            ...(title === undefined ? {} : { title }),
+          },
+        },
+        [Symbol.dispose]: () => {
+          // Release the active observation slot after the caller disposes its lease.
+          this.activeObserves -= 1
+        },
+      }
+    } catch (error: unknown) {
+      this.activeObserves -= 1
+      throw error
     }
   }
 
@@ -164,6 +197,7 @@ class FakeSessionUsage {
     value?: { title?: { title?: string } }
     reason?: unknown
   }[]> {
+    this.titleReads.push(...sessionIds)
     return sessionIds.map(sessionId => {
       const title = this.titleBySession.get(sessionId)
       return title === undefined
@@ -484,6 +518,49 @@ describe('list', () => {
     expect(row?.inUseSessions).toEqual([{ id: 'session-uncached' }])
   })
 
+  it('observes uncached stored sessions concurrently in order and reuses their titles', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    env.usage.observeDelayMs = 15
+    for (let index = 0; index < 7; index += 1) {
+      const header = storedHeader(`session-batch-${index}`, 'standard')
+      env.usage.records.push({ header, live: false })
+      env.presets.presetBySession.set(header.id, 'elysia-conscious')
+      env.usage.titleBySession.set(header.id, `批次会话 ${index}`)
+    }
+
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.inUseSessions).toEqual(Array.from({ length: 7 }, (_, index) => ({
+      id: `session-batch-${index}`,
+      title: `批次会话 ${index}`,
+    })))
+    expect(env.usage.observeAttempts).toHaveLength(7)
+    expect(env.usage.maxActiveObserves).toBeGreaterThan(1)
+    expect(env.usage.maxActiveObserves).toBeLessThanOrEqual(6)
+    expect(env.usage.activeObserves).toBe(0)
+    expect(env.usage.titleReads).toEqual([])
+  })
+
+  it('falls back to the header preset for one failed observation without losing other usage', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    const failing = storedHeader('session-fallback', 'elysia-conscious')
+    const healthy = storedHeader('session-healthy', 'standard')
+    env.usage.records.push({ header: failing, live: false }, { header: healthy, live: false })
+    env.usage.observeFailures.add(failing.id)
+    env.usage.titleBySession.set(failing.id, '回退标题')
+    env.presets.presetBySession.set(healthy.id, 'elysia-conscious')
+    env.usage.titleBySession.set(healthy.id, '正常标题')
+
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.inUseSessions).toEqual([
+      { id: 'session-fallback', title: '回退标题' },
+      { id: 'session-healthy', title: '正常标题' },
+    ])
+    expect(env.usage.observeAttempts).toEqual(['session-fallback', 'session-healthy'])
+    expect(env.usage.titleReads).toEqual(['session-fallback'])
+  })
+
   it('hides archived sessions from the row but keeps them in the delete guard', async () => {
     const env = await setup()
     await env.ctx.presetManager.create(draftFor(env.promptDir))
@@ -682,6 +759,308 @@ describe('persistence', () => {
   })
 })
 
+describe('edit', () => {
+  it('reads a managed preset with its usage and refuses built-in and unknown ids', async () => {
+    const env = await setup()
+    env.presets.declare('standard')
+    const created = await env.ctx.presetManager.create(draftFor(env.promptDir, {
+      description: 'Owned',
+      order: 10,
+      agentInstructions: true,
+      tools: ['tool-web', 'tool-fs'],
+      toolFace: { kind: 'common', id: 'search-files' },
+    }))
+    const session = liveSession('session-live')
+    env.agents.push({ session })
+    env.presets.presetBySession.set(session.id, 'elysia-conscious')
+
+    const detail = await env.ctx.presetManager.read('elysia-conscious')
+    expect(detail).toMatchObject({
+      id: 'elysia-conscious',
+      name: 'Elysia conscious',
+      description: 'Owned',
+      identity: 'You are Elysia.',
+      agentInstructions: true,
+      promptRoot: env.promptDir,
+      promptFiles: ['SOUL.md'],
+      order: 10,
+      tools: ['tool-web', 'tool-fs'],
+      toolFace: { kind: 'common', id: 'search-files' },
+      createdAt: created.createdAt,
+      inUse: ['session-live'],
+      inUseSessions: [{ id: 'session-live' }],
+    })
+    expect(detail.diagnostic).toBeUndefined()
+
+    expect(await refusalOf(() => env.ctx.presetManager.read('standard')))
+      .toBe('presetManager/PRESET_NOT_MANAGED')
+    expect(await refusalOf(() => env.ctx.presetManager.update('standard', { name: 'Hijack' })))
+      .toBe('presetManager/PRESET_NOT_MANAGED')
+    expect(await refusalOf(() => env.ctx.presetManager.read('missing')))
+      .toBe('presetManager/PRESET_NOT_FOUND')
+    expect(await refusalOf(() => env.ctx.presetManager.update('missing', { name: 'Nope' })))
+      .toBe('presetManager/PRESET_NOT_FOUND')
+    expect(await refusalOf(() => env.ctx.presetManager.read('../escape')))
+      .toBe('presetManager/PRESET_ID_INVALID')
+    expect(env.presets.definitions.get('standard')?.name).toBeUndefined()
+    const [builtIn] = (await env.ctx.presetManager.list()).filter(row => row.id === 'standard')
+    expect(builtIn?.managed).toBe(false)
+  })
+
+  it('updates in place and preserves identity, creation time, position, and file references', async () => {
+    const env = await setup()
+    await writeFile(join(env.promptDir, 'USER.md'), 'user body', 'utf8')
+    const face = await env.ctx.presetManager.createToolFace({ name: 'Files', tools: ['tool-web', 'tool-fs'] })
+    const first = await env.ctx.presetManager.create(draftFor(env.promptDir, {
+      description: 'old',
+      order: 10,
+      identity: 'old identity',
+      agentInstructions: false,
+      tools: ['tool-web'],
+    }))
+    await env.ctx.presetManager.create(draftFor(env.promptDir, { id: 'second', name: 'Second', order: 20 }))
+
+    const row = await env.ctx.presetManager.update('elysia-conscious', {
+      name: 'Elysia updated',
+      description: 'new',
+      identity: 'You are Elysia, updated.',
+      agentInstructions: true,
+      promptRoot: env.promptDir,
+      promptFiles: ['USER.md', 'SOUL.md'],
+      order: 3,
+      tools: ['tool-web', 'tool-fs', 'tool-cordis'],
+      toolFace: { kind: 'custom', id: face.id },
+    })
+    expect(row).toMatchObject({
+      id: 'elysia-conscious',
+      name: 'Elysia updated',
+      description: 'new',
+      promptRoot: env.promptDir,
+      promptFileCount: 2,
+      tools: ['tool-web', 'tool-fs', 'tool-cordis'],
+      createdAt: first.createdAt,
+      managed: true,
+      inUse: [],
+    })
+
+    const stored = JSON.parse(await readFile(join(env.stateDir, DOCUMENT_FILE_NAME), 'utf8')) as {
+      presets: { id: string; createdAt: string; promptFiles: string[]; tools: string[] }[]
+      toolFaces: { id: string }[]
+    }
+    expect(stored.presets.map(preset => preset.id)).toEqual(['elysia-conscious', 'second'])
+    expect(stored.presets[0]).toMatchObject({
+      id: 'elysia-conscious',
+      createdAt: first.createdAt,
+      name: 'Elysia updated',
+      promptFiles: ['USER.md', 'SOUL.md'],
+      tools: ['tool-web', 'tool-fs', 'tool-cordis'],
+    })
+    expect(stored.toolFaces.map(candidate => candidate.id)).toContain(face.id)
+
+    const definition = env.presets.definitions.get('elysia-conscious')
+    expect(definition).toMatchObject({ name: 'Elysia updated', description: 'new', order: 3 })
+    expect(toolRowsOf(definition).map(toolRow => toolRow.id)).toEqual(['tool-web', 'tool-fs', 'tool-cordis'])
+    expect(definition?.plugins).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'agent-instructions' })]))
+    const promptRow = definition?.plugins.find(candidate => candidate.name === PROMPT_FILES_PLUGIN)
+    expect(promptRow?.config).toMatchObject({ root: env.promptDir, files: ['USER.md', 'SOUL.md'] })
+
+    const detail = await env.ctx.presetManager.read('elysia-conscious')
+    expect(detail).toMatchObject({
+      name: 'Elysia updated',
+      description: 'new',
+      identity: 'You are Elysia, updated.',
+      agentInstructions: true,
+      promptRoot: env.promptDir,
+      promptFiles: ['USER.md', 'SOUL.md'],
+      order: 3,
+      tools: ['tool-web', 'tool-fs', 'tool-cordis'],
+      toolFace: { kind: 'custom', id: face.id },
+    })
+    const catalog = await env.ctx.presetManager.listToolFaces()
+    const faceRef = catalog.faces.find(candidate => candidate.kind === 'existing' && candidate.id === 'elysia-conscious')
+    expect(faceRef?.tools).toEqual(['tool-web', 'tool-fs', 'tool-cordis'])
+  })
+
+  it('keeps omitted fields, clears optional fields with null, and registers nothing for a no-op', async () => {
+    const env = await setup()
+    const face = await env.ctx.presetManager.createToolFace({ name: 'Search', tools: ['tool-web'] })
+    await env.ctx.presetManager.create(draftFor(env.promptDir, {
+      description: 'keep',
+      order: 10,
+      agentInstructions: true,
+      tools: ['tool-web', 'tool-fs'],
+      toolFace: { kind: 'custom', id: face.id },
+    }))
+    const before = await env.ctx.presetManager.read('elysia-conscious')
+
+    const registrations = env.presets.registrations
+    const renamed = await env.ctx.presetManager.update('elysia-conscious', { name: 'Renamed' })
+    expect(renamed).toMatchObject({
+      name: 'Renamed',
+      description: 'keep',
+      tools: ['tool-web', 'tool-fs'],
+      createdAt: before.createdAt,
+    })
+    expect(env.presets.registrations).toBe(registrations + 1)
+    expect(await env.ctx.presetManager.read('elysia-conscious')).toMatchObject({
+      name: 'Renamed',
+      identity: 'You are Elysia.',
+      order: 10,
+      agentInstructions: true,
+      toolFace: { kind: 'custom', id: face.id },
+    })
+
+    const afterRename = env.presets.registrations
+    const noop = await env.ctx.presetManager.update('elysia-conscious', {})
+    expect(noop).toMatchObject({ name: 'Renamed', description: 'keep', tools: ['tool-web', 'tool-fs'] })
+    expect(env.presets.registrations).toBe(afterRename)
+
+    const cleared = await env.ctx.presetManager.update('elysia-conscious', {
+      description: null,
+      order: null,
+      toolFace: null,
+    })
+    expect(cleared).toMatchObject({
+      name: 'Renamed',
+      tools: ['tool-web', 'tool-fs'],
+      createdAt: before.createdAt,
+    })
+    expect(cleared.description).toBeUndefined()
+    const clearedDetail = await env.ctx.presetManager.read('elysia-conscious')
+    expect(clearedDetail).toMatchObject({ identity: 'You are Elysia.', agentInstructions: true })
+    expect(clearedDetail.description).toBeUndefined()
+    expect(clearedDetail.order).toBeUndefined()
+    expect(clearedDetail.toolFace).toBeUndefined()
+    const stored = JSON.parse(await readFile(join(env.stateDir, DOCUMENT_FILE_NAME), 'utf8')) as {
+      presets: Record<string, unknown>[]
+    }
+    expect(stored.presets[0]).not.toHaveProperty('description')
+    expect(stored.presets[0]).not.toHaveProperty('order')
+    expect(stored.presets[0]).not.toHaveProperty('toolFace')
+    expect(stored.presets[0]?.['tools']).toEqual(['tool-web', 'tool-fs'])
+
+    await env.ctx.presetManager.update('elysia-conscious', { tools: [] })
+    const definition = env.presets.definitions.get('elysia-conscious')
+    expect(toolRowsOf(definition)).toEqual([])
+    expect((await env.ctx.presetManager.read('elysia-conscious')).tools).toEqual([])
+  })
+
+  it('updates metadata while the prompt root is gone, but reads the root when files change', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir, { description: 'before' }))
+    await rm(env.promptDir, { recursive: true, force: true })
+
+    const row = await env.ctx.presetManager.update('elysia-conscious', {
+      name: 'Renamed',
+      description: null,
+      agentInstructions: true,
+      order: 5,
+      tools: ['tool-cordis'],
+      toolFace: { kind: 'default', id: 'default' },
+    })
+    expect(row).toMatchObject({
+      name: 'Renamed',
+      tools: ['tool-cordis'],
+      promptRoot: env.promptDir,
+    })
+    expect(row.description).toBeUndefined()
+    const detail = await env.ctx.presetManager.read('elysia-conscious')
+    expect(detail).toMatchObject({
+      agentInstructions: true,
+      order: 5,
+      toolFace: { kind: 'default', id: 'default' },
+    })
+    expect(detail.promptRoot).toBe(env.promptDir)
+    expect(detail.promptFiles).toEqual(['SOUL.md'])
+    expect(env.presets.definitions.get('elysia-conscious')).toMatchObject({ name: 'Renamed' })
+
+    expect(await refusalOf(() => env.ctx.presetManager.update('elysia-conscious', {
+      promptFiles: ['OTHER.md'],
+    }))).toBe('presetManager/PROMPT_ROOT_MISSING')
+    expect(await refusalOf(() => env.ctx.presetManager.update('elysia-conscious', {
+      promptRoot: 'relative/path',
+    }))).toBe('presetManager/PROMPT_ROOT_INVALID')
+    expect((await env.ctx.presetManager.read('elysia-conscious')).promptFiles).toEqual(['SOUL.md'])
+  })
+
+  it('refuses malformed and immutable update fields without changing anything', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir, { description: 'keep', tools: ['tool-web'] }))
+    const before = await env.ctx.presetManager.read('elysia-conscious')
+    const registrations = env.presets.registrations
+    const rawUpdate = (value: unknown) => env.ctx.presetManager.update('elysia-conscious', value as never)
+
+    const cases: [unknown, string][] = [
+      [null, 'presetManager/PRESET_UPDATE_INVALID'],
+      [[], 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ id: 'other' }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ createdAt: before.createdAt }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ unknownField: true }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ name: 5 }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ name: '   ' }, 'presetManager/PRESET_NAME_INVALID'],
+      [{ identity: 5 }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ identity: '   ' }, 'presetManager/PRESET_IDENTITY_INVALID'],
+      [{ description: 5 }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ agentInstructions: 'yes' }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ order: 'first' }, 'presetManager/PRESET_ORDER_INVALID'],
+      [{ tools: 'tool-web' }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ tools: ['tool-retired'] }, 'presetManager/TOOL_UNKNOWN'],
+      [{ tools: [5] }, 'presetManager/TOOL_FACE_INVALID'],
+      [{ toolFace: 'default' }, 'presetManager/PRESET_UPDATE_INVALID'],
+      [{ toolFace: { kind: 'custom', id: 'absent' } }, 'presetManager/TOOL_FACE_NOT_FOUND'],
+      [{ toolFace: { kind: 'unknown-family', id: 'x' } }, 'presetManager/TOOL_FACE_INVALID'],
+      [{ promptFiles: ['../escape.md'] }, 'presetManager/PROMPT_FILE_OUTSIDE_ROOT'],
+      [{ promptFiles: [] }, 'presetManager/PROMPT_FILE_EMPTY'],
+      [{ promptRoot: 5 }, 'presetManager/PRESET_UPDATE_INVALID'],
+    ]
+    for (const [value, expected] of cases) {
+      expect(await refusalOf(() => rawUpdate(value)), JSON.stringify(value) ?? String(value)).toBe(expected)
+    }
+
+    const after = await env.ctx.presetManager.read('elysia-conscious')
+    expect(after).toEqual(before)
+    expect(env.presets.registrations).toBe(registrations)
+    expect(env.presets.definitions.get('elysia-conscious')?.name).toBe('Elysia conscious')
+    expect(env.presets.definitions.get('elysia-conscious')?.description).toBe('keep')
+  })
+
+  it('restores the old definition when the replacement cannot be written', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir, { name: 'Before', tools: ['tool-web'] }))
+    const documentPath = join(env.stateDir, DOCUMENT_FILE_NAME)
+    await rm(documentPath, { force: true })
+    await mkdir(documentPath)
+
+    const code = await refusalOf(() => env.ctx.presetManager.update('elysia-conscious', {
+      name: 'After',
+      tools: ['tool-web', 'tool-fs'],
+    }))
+    expect(code).toBe('presetManager/STATE_WRITE_FAILED')
+    const definition = env.presets.definitions.get('elysia-conscious')
+    expect(definition?.name).toBe('Before')
+    expect(toolRowsOf(definition).map(toolRow => toolRow.id)).toEqual(['tool-web'])
+    const detail = await env.ctx.presetManager.read('elysia-conscious')
+    expect(detail.name).toBe('Before')
+    expect(detail.tools).toEqual(['tool-web'])
+  })
+
+  it('restores the old definition when the replacement registration is refused', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir, { name: 'Before', tools: ['tool-web'] }))
+    env.presets.failNextRegister = true
+
+    const code = await refusalOf(() => env.ctx.presetManager.update('elysia-conscious', {
+      name: 'After',
+      tools: ['tool-web', 'tool-fs'],
+    }))
+    expect(code).toBe('presetManager/PRESET_REGISTER_FAILED')
+    const definition = env.presets.definitions.get('elysia-conscious')
+    expect(definition?.name).toBe('Before')
+    expect(toolRowsOf(definition).map(toolRow => toolRow.id)).toEqual(['tool-web'])
+    expect((await env.ctx.presetManager.read('elysia-conscious')).name).toBe('Before')
+  })
+})
+
 describe('delete', () => {
   it('removes a manager-owned preset from the roster and the document', async () => {
     const env = await setup()
@@ -824,16 +1203,40 @@ describe('tool faces', () => {
     expect(full?.tools).toContain('tool-web')
   })
 
-  it('marks an existing preset face partial when it names a tool this deployment cannot offer', async () => {
+  it('maps existing preset faces onto catalog tools and ignores modules outside the catalog', async () => {
     const env = await setup()
-    env.presets.declare('legacy', ['@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-workflow'])
+    env.presets.declare('standard', [
+      '@deepseek-ai/dsh-tool-web',
+      '@deepseek-ai/dsh-tool-workflow',
+      '@deepseek-ai/dsh-tool-schedule',
+      '@deepseek-ai/dsh-tool-cordis',
+    ])
+    env.presets.declare('unmanaged-only', [
+      '@deepseek-ai/dsh-tool-workflow',
+      '@deepseek-ai/dsh-tool-schedule',
+    ])
     const catalog = await env.ctx.presetManager.listToolFaces()
-    const face = catalog.faces.find(candidate => candidate.kind === 'existing' && candidate.id === 'legacy')
-    expect(face).toMatchObject({
-      tools: ['tool-web'],
-      missing: ['@deepseek-ai/dsh-tool-workflow'],
-      partial: true,
+    const face = catalog.faces.find(candidate => candidate.kind === 'existing' && candidate.id === 'standard')
+    expect(face).toMatchObject({ tools: ['tool-web', 'tool-cordis'] })
+    expect(face?.missing).toBeUndefined()
+    expect(face?.partial).toBeUndefined()
+    expect(catalog.faces.some(candidate => candidate.kind === 'existing' && candidate.id === 'unmanaged-only'))
+      .toBe(false)
+  })
+
+  it('offers tool-cordis and leaves tool-fs config at the DSH defaults', async () => {
+    const env = await setup()
+    const catalog = await env.ctx.presetManager.listToolFaces()
+    expect(catalog.tools.find(tool => tool.id === 'tool-cordis')).toMatchObject({
+      module: '@deepseek-ai/dsh-tool-cordis',
+      available: true,
     })
+    const fs = TOOL_CATALOG.find(entry => entry.id === 'tool-fs')
+    expect(fs?.module).toBe('@deepseek-ai/dsh-tool-fs')
+    expect(fs?.config).toBeUndefined()
+    const full = catalog.faces.find(candidate => candidate.kind === 'common' && candidate.id === 'full')
+    expect(full?.tools).toContain('tool-cordis')
+    expect(full?.tools).toContain('tool-fs')
   })
 
   it('deletes only custom faces', async () => {

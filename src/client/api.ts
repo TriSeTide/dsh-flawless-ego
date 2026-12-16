@@ -8,8 +8,8 @@
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import type {
-  CustomToolFaceInput, DeletePresetOptions, PresetDraft, PresetSummary, PromptCandidate,
-  ToolFace, ToolFaceCatalog,
+  CustomToolFaceInput, DeletePresetOptions, PresetDetail, PresetDraft, PresetSummary, PresetUpdate,
+  PromptCandidate, ToolFace, ToolFaceCatalog,
 } from '../types.ts'
 
 /** One refused Remote call, carrying the Host's stable code. */
@@ -36,6 +36,10 @@ export interface PresetManagerApi {
   deleteToolFace(id: string, signal: AbortSignal): Promise<void>
   /** Register one preset from the create page. */
   create(draft: PresetDraft, signal: AbortSignal): Promise<PresetSummary>
+  /** Read one manager-owned preset for the edit form. */
+  read(id: string, signal: AbortSignal): Promise<PresetDetail>
+  /** Update one manager-owned preset in place. */
+  update(id: string, update: PresetUpdate, signal: AbortSignal): Promise<PresetSummary>
   /** Remove one manager-owned preset. */
   remove(id: string, options: DeletePresetOptions | undefined, signal: AbortSignal): Promise<void>
   /** Read the Markdown candidates of one directory. */
@@ -64,6 +68,39 @@ function isSummary(value: unknown): value is PresetSummary {
 
 function isCandidate(value: unknown): value is PromptCandidate {
   return isRecord(value) && typeof value['path'] === 'string' && typeof value['bytes'] === 'number'
+}
+
+function isSessionList(value: unknown): boolean {
+  return Array.isArray(value)
+    && value.every(session => isRecord(session)
+      && typeof session['id'] === 'string'
+      && (session['title'] === undefined || typeof session['title'] === 'string'))
+}
+
+function isDetail(value: unknown): value is PresetDetail {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['name'] === 'string'
+    && (value['description'] === undefined || typeof value['description'] === 'string')
+    && typeof value['identity'] === 'string'
+    && typeof value['agentInstructions'] === 'boolean'
+    && typeof value['promptRoot'] === 'string'
+    && Array.isArray(value['promptFiles'])
+    && value['promptFiles'].every(item => typeof item === 'string')
+    && (value['order'] === undefined || typeof value['order'] === 'number')
+    && Array.isArray(value['tools'])
+    && value['tools'].every(item => typeof item === 'string')
+    && (value['toolFace'] === undefined || (isRecord(value['toolFace'])
+      && typeof value['toolFace']['kind'] === 'string'
+      && typeof value['toolFace']['id'] === 'string'))
+    && typeof value['createdAt'] === 'string'
+    && Array.isArray(value['inUse'])
+    && value['inUse'].every(item => typeof item === 'string')
+    && (value['inUseSessions'] === undefined || isSessionList(value['inUseSessions']))
+    && (value['archivedInUse'] === undefined || typeof value['archivedInUse'] === 'number')
+    && (value['unknownTools'] === undefined || (Array.isArray(value['unknownTools'])
+      && value['unknownTools'].every(item => typeof item === 'string')))
+    && (value['diagnostic'] === undefined || typeof value['diagnostic'] === 'string')
 }
 
 function isToolOption(value: unknown): boolean {
@@ -120,6 +157,16 @@ export function createPresetManagerApi(rpc: Pick<ClientConnectionRpc, 'call'>): 
     async create(draft, signal) {
       const value = await invoke('presetManager/create', { draft }, signal)
       if (!isSummary(value)) throw new Error('preset-manager/invalid-create-response')
+      return value
+    },
+    async read(id, signal) {
+      const value = await invoke('presetManager/read', { id }, signal)
+      if (!isDetail(value)) throw new Error('preset-manager/invalid-read-response')
+      return value
+    },
+    async update(id, update, signal) {
+      const value = await invoke('presetManager/update', { id, update }, signal)
+      if (!isSummary(value)) throw new Error('preset-manager/invalid-update-response')
       return value
     },
     async remove(id, options, signal) {
