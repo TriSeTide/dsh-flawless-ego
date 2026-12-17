@@ -76,7 +76,7 @@
 
 ## 环境要求
 
-- **DSH**：`^0.3.0-rc.2`
+- **DSH**：`^0.3.0-rc.3`
 - **Node.js**：`^24.22.3 || >=26.13.1`
 - 运行 profile 需提供 `tools` 服务（模型工具）与 Web 客户端（侧边栏面板）；缺少 `tools` 时面板与 Host 服务仍可用。
 
@@ -166,14 +166,14 @@ dsh plugin --profile <profile> add link:<绝对路径>
 
 ```sh
 cd flawless-ego
-pnpm install          # 安装 npm 上 0.3.0-rc.2 的 @deepseek-ai/dsh-*
+pnpm install          # 安装 npm 上 0.3.0-rc.3 的 @deepseek-ai/dsh-*
 pnpm run typecheck    # tsc --noEmit
 pnpm test             # vitest，96 个用例
 pnpm run build        # 产出 lib/host/
 pnpm run bundle       # 产出 lib/client.js 供 Web 外壳加载
 ```
 
-本包为独立工程：从 npm 解析精确 `0.3.0-rc.2` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需额外检出即可执行。
+本包为独立工程：从 npm 解析精确 `0.3.0-rc.3` 的 `@deepseek-ai/dsh-*`；`tsconfig.base.json` 是去掉所有源码 `paths` 的本地副本；`build/` 内嵌官方 tsdown 客户端预设及其构建助手，因此 `pnpm run bundle` 无需额外检出即可执行。
 
 ## English
 
