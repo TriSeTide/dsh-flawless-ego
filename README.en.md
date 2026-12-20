@@ -76,7 +76,7 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 
 ## Requirements
 
-- **DSH**: `^0.3.0-rc.3`
+- **DSH**: `^0.3.0-rc.4`
 - **Node.js**: `^24.22.3 || >=26.13.1`
 - The running profile must provide the `tools` service (model tools) and the Web client (sidebar panel). Without `tools`, the panel and Host service still work.
 
@@ -166,14 +166,14 @@ The only configuration field is `stateDir` (absolute directory holding the manag
 
 ```sh
 cd flawless-ego
-pnpm install          # installs @deepseek-ai/dsh-* 0.3.0-rc.3 from npm
+pnpm install          # installs @deepseek-ai/dsh-* 0.3.0-rc.4 from npm
 pnpm run typecheck    # tsc --noEmit
 pnpm test             # vitest, 96 specs
 pnpm run build        # emits lib/host/
 pnpm run bundle       # emits lib/client.js for the Web shell
 ```
 
-The package is standalone: it resolves the exact `0.3.0-rc.3` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without an extra checkout.
+The package is standalone: it resolves the exact `0.3.0-rc.4` `@deepseek-ai/dsh-*` from npm; `tsconfig.base.json` is a local copy with all source `paths` removed; `build/` vendors the official tsdown client preset and its helpers, so `pnpm run bundle` runs without an extra checkout.
 
 ## 中文
 
