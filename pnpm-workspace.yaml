@@ -13,6 +13,9 @@ onlyBuiltDependencies: []
 
 allowBuilds:
   '@deepseek-ai/dsh-subprocess-local': false
+  koffi: false
+  node-pty: false
+  protobufjs: false
 
 minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-acp-app@0.4.0-rc.1'
