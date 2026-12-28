@@ -12,7 +12,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import z from '@deepseek-ai/schemastery';
 import type { ContextFormed } from '@deepseek-ai/dsh-llm';
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
     interface MessageSourceMap {
         'elysia-prompt-change': {
             kind: 'elysia-prompt-change';

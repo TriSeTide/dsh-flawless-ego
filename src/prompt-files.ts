@@ -17,6 +17,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -24,7 +25,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { PromptChange, PromptFileSnapshot } from './types.ts'
 import { describePromptChanges, diffPromptSnapshots, readPromptBundle, readPromptSnapshot } from './prompt-source.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'elysia-prompt-change': { kind: 'elysia-prompt-change' } & ContextFormed
   }

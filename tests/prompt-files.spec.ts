@@ -53,6 +53,7 @@ function sessionAgent(session: Session): Agent {
     send: () => {},
     followup: () => {},
     steer: () => {},
+    wake: () => {},
     inject: () => { throw new Error('prompt-files must append through the returned decision') },
     cancel() {},
     runMaintenance: task => task(new AbortController().signal),
