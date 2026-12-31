@@ -8,11 +8,12 @@
  * @module @trisetide/flawless-ego/client/PresetCreatePage
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories, Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type {
   PresetDraft, PresetSummary, PresetUpdate, PromptCandidate, ToolFace, ToolFaceCatalog,
 } from '../types.ts'
-import type { PresetManagerApi } from './api.ts'
+import { isBrowsePickerRequired, type PresetManagerApi } from './api.ts'
 import { describeFailure } from './errors.ts'
 import { FACE_LABEL_KEYS, TOOL_LABEL_KEYS, type PresetManagerLocaleKey } from './locales.ts'
 import {
@@ -56,6 +57,8 @@ export interface PresetCreatePageProps {
   readonly onCreated: (row: PresetSummary) => void
   /** Report an updated preset so the list refreshes and announces it. */
   readonly onUpdated?: (row: PresetSummary) => void
+  /** Framework seat that renders the reusable in-app directory browser. */
+  readonly renderFactorySlot: PropsRenderFactories['renderFactorySlot']
 }
 
 /** Every tool id the catalog offers, in display order. */
@@ -91,7 +94,7 @@ function FaceOptions({ faces, t }: { readonly faces: readonly ToolFace[]; readon
 
 /** Render the create or edit page. */
 export function PresetCreatePage({
-  api, t, editId, onBack, onCreated, onUpdated,
+  api, t, editId, onBack, onCreated, onUpdated, renderFactorySlot,
 }: PresetCreatePageProps): ReactNode {
   const editing = editId !== undefined
   const [id, setId] = useState('')
@@ -111,6 +114,7 @@ export function PresetCreatePage({
   const [busy, setBusy] = useState(false)
   const [loadingEdit, setLoadingEdit] = useState(editing)
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
+  const [browseOpen, setBrowseOpen] = useState(false)
 
   const seedTools = useCallback((catalog: ToolFaceCatalog): ToolState => {
     const fallback = catalog.faces.find(face => face.kind === 'default') ?? catalog.faces.find(face => face.kind === 'common' && face.id === 'none')
@@ -185,21 +189,45 @@ export function PresetCreatePage({
     ? undefined
     : readyTools.catalog.faces.find(face => face.id === faceId && face.kind === faceKind)
 
+  const applyRoot = useCallback((picked: string): void => {
+    const controller = new AbortController()
+    setRoot(picked)
+    setSelected([])
+    setCandidates({ status: 'loading' })
+    void api.listPromptCandidates(picked, controller.signal).then(
+      (items) => {
+        setCandidates({ status: 'ready', items })
+      },
+      () => {
+        setCandidates({ status: 'error' })
+      },
+    )
+  }, [api])
+
+  const listDirectory = useCallback(
+    (path?: string, signal?: AbortSignal) => api.listDirectory(path, signal),
+    [api],
+  )
+  const createDirectory = useCallback(
+    (path: string, name: string) => api.createDirectory(path, name),
+    [api],
+  )
+
   const chooseRoot = (): void => {
     const controller = new AbortController()
     setFailure(undefined)
-    void api.pickDirectory(controller.signal).then(async (picked) => {
-      if (picked === null) return
-      setRoot(picked)
-      setSelected([])
-      setCandidates({ status: 'loading' })
-      try {
-        const items = await api.listPromptCandidates(picked, controller.signal)
-        setCandidates({ status: 'ready', items })
-      } catch {
-        setCandidates({ status: 'error' })
-      }
-    }, () => { setFailure(t('error')) })
+    void api.pickDirectory(controller.signal).then(
+      (picked) => { if (picked !== null) applyRoot(picked) },
+      (error: unknown) => {
+        // Linux and remote Hosts compose the in-app browser when no native
+        // chooser can serve the display; the pick verb is refused there.
+        if (isBrowsePickerRequired(error)) {
+          setBrowseOpen(true)
+          return
+        }
+        setFailure(t('error'))
+      },
+    )
   }
 
   const toggleFile = (path: string): void => {
@@ -550,6 +578,21 @@ export function PresetCreatePage({
       </div>
 
       </div>
+
+      {browseOpen ? renderFactorySlot('directory.browser.dialog', {
+        open: true,
+        busy,
+        title: t('browseRootTitle'),
+        listDirectory,
+        createDirectory,
+        onOpen: (picked) => {
+          setBrowseOpen(false)
+          applyRoot(picked)
+        },
+        onClose: () => { setBrowseOpen(false) },
+      }, {
+        fallback: <p className={css.failure} role="alert">{t('browseUnavailable')}</p>,
+      }) : null}
 
       <div className={css.actionsBar}>
         <span className={css.actionsSummary}>

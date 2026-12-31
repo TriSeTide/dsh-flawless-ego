@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { ConnectionRpcResult } from '@deepseek-ai/dsh-client-connection/client'
-import { createPresetManagerApi, PresetManagerRemoteError } from '../src/client/api.ts'
+import { createPresetManagerApi, isBrowsePickerRequired, PresetManagerRemoteError } from '../src/client/api.ts'
 import type { PresetSummary } from '../src/types.ts'
 
 const SIGNAL = new AbortController().signal
@@ -175,6 +175,57 @@ describe('preset manager adapter', () => {
 
     const cancelled = rpcReturning({ ok: true, value: null })
     await expect(createPresetManagerApi(cancelled.rpc).pickDirectory(SIGNAL)).resolves.toBeNull()
+  })
+
+  it('lists and creates directories through the browse backend', async () => {
+    const listing = {
+      path: '/home/user',
+      home: '/home/user',
+      crumbs: [{ name: '/', path: '/', hidden: false }, { name: 'home', path: '/home', hidden: false }],
+      entries: [{ name: 'prompts', path: '/home/user/prompts', hidden: false }],
+      truncated: false,
+    }
+    const listed = rpcReturning({ ok: true, value: listing })
+    await expect(createPresetManagerApi(listed.rpc).listDirectory(undefined, SIGNAL)).resolves.toEqual(listing)
+    expect(listed.calls[0]).toEqual({ channel: '/api', endpoint: 'directoryPicker/list', payload: { args: {} } })
+
+    const located = rpcReturning({ ok: true, value: listing })
+    await createPresetManagerApi(located.rpc).listDirectory('/home/user/prompts', SIGNAL)
+    expect(located.calls[0]?.payload).toEqual({ args: { path: '/home/user/prompts' } })
+
+    const created = rpcReturning({ ok: true, value: '/home/user/prompts/new' })
+    await expect(createPresetManagerApi(created.rpc).createDirectory('/home/user/prompts', 'new'))
+      .resolves.toBe('/home/user/prompts/new')
+    expect(created.calls[0]).toEqual({
+      channel: '/api',
+      endpoint: 'directoryPicker/createDirectory',
+      payload: { args: { path: '/home/user/prompts', name: 'new' } },
+    })
+  })
+
+  it('rejects malformed browse responses', async () => {
+    const badListing = rpcReturning({ ok: true, value: { path: '/home/user', entries: [{ name: 1 }] } })
+    await expect(createPresetManagerApi(badListing.rpc).listDirectory(undefined, SIGNAL))
+      .rejects.toThrow('preset-manager/invalid-directory-listing')
+
+    const badCreate = rpcReturning({ ok: true, value: { path: '/home/user/new' } })
+    await expect(createPresetManagerApi(badCreate.rpc).createDirectory('/home/user', 'new'))
+      .rejects.toThrow('preset-manager/invalid-create-directory-response')
+  })
+
+  it('identifies a refused native pick as the browse fallback', async () => {
+    const { rpc } = rpcReturning({
+      ok: false,
+      error: {
+        code: 'directory-picker/unavailable',
+        message: 'directoryPicker.pick needs the native capability; the composed picker serves "browse"',
+      },
+    } as ConnectionRpcResult<unknown>)
+    const error = await createPresetManagerApi(rpc).pickDirectory(SIGNAL).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(PresetManagerRemoteError)
+    expect(error).toMatchObject({ code: 'directory-picker/unavailable' })
+    expect(isBrowsePickerRequired(error)).toBe(true)
+    expect(isBrowsePickerRequired(new Error('unavailable'))).toBe(false)
   })
 
   it('surfaces a host refusal with its code', async () => {

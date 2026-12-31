@@ -6,7 +6,7 @@
  * @module @trisetide/flawless-ego/client/PresetManagerPage
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PresetInUseSession, PresetSummary } from '../types.ts'
 import type { PresetManagerApi } from './api.ts'
 import { describeFailure } from './errors.ts'
@@ -23,6 +23,7 @@ export interface PresetManagerPageInjected {
 export type PresetManagerPageProps = PropsRuntime<'main'>
   & PropsLocale<'presetManager'>
   & InjectFace<PresetManagerPageInjected>
+  & PropsRenderFactories
 
 type RosterState =
   | { readonly status: 'loading' }
@@ -108,7 +109,7 @@ function PresetRow({
 }
 
 /** Render the preset roster and navigate to the create page. */
-export function PresetManagerPage({ api, t }: PresetManagerPageProps): ReactNode {
+export function PresetManagerPage({ api, t, renderFactorySlot }: PresetManagerPageProps): ReactNode {
   const [view, setView] = useState<'list' | 'create' | { readonly editId: string }>('list')
   const [request, setRequest] = useState(0)
   const [roster, setRoster] = useState<RosterState>({ status: 'loading' })
@@ -159,6 +160,7 @@ export function PresetManagerPage({ api, t }: PresetManagerPageProps): ReactNode
       <PresetCreatePage
         api={api}
         t={t}
+        renderFactorySlot={renderFactorySlot}
         {...(editId === undefined ? {} : { editId })}
         onBack={() => { setView('list') }}
         onCreated={(row) => {

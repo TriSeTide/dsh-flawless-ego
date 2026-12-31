@@ -7,6 +7,7 @@
  */
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
+import type { DirectoryBrowserListing } from '@deepseek-ai/dsh-client-ui-directory-picker-browse/client'
 import type {
   CustomToolFaceInput, DeletePresetOptions, PresetDetail, PresetDraft, PresetSummary, PresetUpdate,
   PromptCandidate, ToolFace, ToolFaceCatalog,
@@ -44,8 +45,17 @@ export interface PresetManagerApi {
   remove(id: string, options: DeletePresetOptions | undefined, signal: AbortSignal): Promise<void>
   /** Read the Markdown candidates of one directory. */
   listPromptCandidates(root: string, signal: AbortSignal): Promise<PromptCandidate[]>
+  /** List one directory level through the Host browse backend. */
+  listDirectory(path: string | undefined, signal?: AbortSignal): Promise<DirectoryBrowserListing>
+  /** Create one child directory through the Host browse backend. */
+  createDirectory(path: string, name: string): Promise<string>
   /** Open the Host directory picker. */
   pickDirectory(signal: AbortSignal): Promise<string | null>
+}
+
+/** Whether a pick refusal means the Host serves the in-app directory browser instead of a native chooser. */
+export function isBrowsePickerRequired(error: unknown): boolean {
+  return error instanceof PresetManagerRemoteError && error.code === 'directory-picker/unavailable'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -68,6 +78,22 @@ function isSummary(value: unknown): value is PresetSummary {
 
 function isCandidate(value: unknown): value is PromptCandidate {
   return isRecord(value) && typeof value['path'] === 'string' && typeof value['bytes'] === 'number'
+}
+
+function isDirectoryEntry(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value['name'] === 'string'
+    && typeof value['path'] === 'string'
+    && typeof value['hidden'] === 'boolean'
+}
+
+function isDirectoryListing(value: unknown): value is DirectoryBrowserListing {
+  return isRecord(value)
+    && typeof value['path'] === 'string'
+    && (value['home'] === undefined || typeof value['home'] === 'string')
+    && Array.isArray(value['crumbs']) && value['crumbs'].every(isDirectoryEntry)
+    && Array.isArray(value['entries']) && value['entries'].every(isDirectoryEntry)
+    && typeof value['truncated'] === 'boolean'
 }
 
 function isSessionList(value: unknown): boolean {
@@ -124,9 +150,9 @@ function isFace(value: unknown): value is ToolFace {
  * @returns the adapter the page renders against.
  */
 export function createPresetManagerApi(rpc: Pick<ClientConnectionRpc, 'call'>): PresetManagerApi {
-  async function invoke(endpoint: string, args: object, signal: AbortSignal): Promise<unknown> {
+  async function invoke(endpoint: string, args: object, signal?: AbortSignal): Promise<unknown> {
     const result = await rpc.call('/api', endpoint, { args }, signal)
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     if (!result.ok) throw new PresetManagerRemoteError(result.error.code, result.error.message)
     return result.value
   }
@@ -177,6 +203,16 @@ export function createPresetManagerApi(rpc: Pick<ClientConnectionRpc, 'call'>): 
       if (!Array.isArray(value) || !value.every(isCandidate)) {
         throw new Error('preset-manager/invalid-candidates-response')
       }
+      return value
+    },
+    async listDirectory(path, signal) {
+      const value = await invoke('directoryPicker/list', path === undefined ? {} : { path }, signal)
+      if (!isDirectoryListing(value)) throw new Error('preset-manager/invalid-directory-listing')
+      return value
+    },
+    async createDirectory(path, name) {
+      const value = await invoke('directoryPicker/createDirectory', { path, name })
+      if (typeof value !== 'string') throw new Error('preset-manager/invalid-create-directory-response')
       return value
     },
     async pickDirectory(signal) {

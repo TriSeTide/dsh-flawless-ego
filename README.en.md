@@ -68,6 +68,7 @@ Suitable for DSH users maintaining several Agent presets, deployers who need a v
 - The list page shows the merged roster with `managed` / `in use` / diagnostic badges and the tool count; delete is disabled for built-in and in-use presets.
 - Manager-owned rows expose an Edit action: it reads the full record, prefills the same form with a read-only id, and saves in place before returning to the list; built-in (non-managed) rows show neither Edit nor Delete.
 - The create page holds metadata, prompt-root selection, ordered file selection, tool switches, and tool-face selection; "New preset" opens it with a visible Back action, and the list is re-read when shown again.
+- Prompt-root selection prefers the Host native chooser; on Linux without zenity/kdialog, without a display, or in a remote session served by the browse backend, it falls back to the in-app directory browser (`directory.browser.dialog`) for step-by-step browsing and folder creation.
 - Custom faces can be named and saved; only a selected custom face shows a delete action.
 
 ### Host service
